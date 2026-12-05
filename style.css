@@ -159,3 +159,4 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 #newtv .pop-x { top: 4px; right: 4px; width: 32px; height: 32px; font-size: 14px; }
 #newtv .btn { margin-right: 22px; }
 #newtv .nt-t .nt-m { color: var(--fg, #ddd); font-size: 13px; }
+.code-in { display: block; width: 100%; box-sizing: border-box; margin: 12px 0; padding: 12px; font-size: 24px; letter-spacing: 6px; text-align: center; text-transform: uppercase; background: #111; color: var(--fg, #fff); border: 1px solid #444; border-radius: 8px; }

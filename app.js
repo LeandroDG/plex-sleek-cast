@@ -355,7 +355,7 @@
     var onTv = tvMode() && String(TVC.st.rk) === String(it.ratingKey), onCast = NOW && String(NOW.it.ratingKey) === String(it.ratingKey);
     if (onTv || onCast) {
       var ctl = el('button', 'btn primary', 'Controlar ' + (onTv ? 'en ' + TVC.name : 'el Chromecast'));
-      ctl.onclick = openCtl;
+      ctl.onclick = function () { openCtl(onTv ? 'tv' : 'cast'); };
       acts.appendChild(ctl);
     } else {
       var play = el('button', 'btn primary', it.viewOffset ? 'Ver desde ' + fmt(it.viewOffset) : 'Ver');
@@ -451,7 +451,7 @@
   function go(hash) { location.hash = hash; }
   var CUR_ITEM = null;
   function render() {
-    CUR_ITEM = null;
+    CUR_ITEM = null; closePop('sheet');
     setTimeout(function () { lobbyTick(); signinTick(); }, 0);
     route.seq++; route.onScroll = null;
     checkFx();
@@ -469,7 +469,9 @@
   // account: which server it is using, look for it again, or sign out (forgets the token and the server on this phone)
   function signOut() {
     if (CAST.ctl && NOW) { try { CAST.ctl.stop(); } catch (e) {} }
-    stopNow(); closeHere();
+    stopNow(); closeHere(); lobbyClose();
+    if (SIGNIN.ws) { try { SIGNIN.ws.close(); } catch (e) {} SIGNIN.ws = null; }
+    var nb = $('newtv'); if (nb) nb.remove();
     localStorage.removeItem('ps.userToken'); localStorage.removeItem('ps.server');
     USER_TOKEN = ''; SRV = null;
     history.replaceState(null, '', location.pathname); boot();
@@ -905,11 +907,13 @@
   // ---------- full-screen control: what is playing on a TV or a Chromecast, with every option it can change ----------
   var CTL = { open: false, key: '' };
   function ctlSource() {
-    if (tvMode()) return 'tv';
+    if (CTL.want === 'tv' && tvPlaying(TVC)) return 'tv';
     if (NOW) return 'cast';
+    if (tvPlaying(TVC)) return 'tv';
     return null;
   }
-  function openCtl() {
+  function openCtl(want) {
+    CTL.want = want === 'tv' || want === 'cast' ? want : null;
     if (!ctlSource()) return;
     var old = $('ctl'); if (old) old.remove();
     var box = el('div'); box.id = 'ctl';
@@ -971,7 +975,8 @@
     q('[data-a="prev"]').disabled = !prev; q('[data-a="next"]').disabled = !next;
     if (!CTL.seeking) { if (dur) q('.c-seek').value = Math.round(pos / dur * 1000); q('.c-time').textContent = fmt(pos) + ' / ' + fmt(dur); }
     // the options only get rebuilt when they change, so a list being used stays open
-    var opts = src === 'tv' ? tvOptions(TVC.st) : castOptions(NOW), key = JSON.stringify([src, opts.map(function (o) { return [o.label, o.value, o.list]; })]);
+    var opts = src === 'tv' ? tvOptions(TVC.st) : castOptions(NOW),
+      key = JSON.stringify([src, src === 'cast' ? NOW.session : TVC.room, opts.map(function (o) { return [o.label, o.value, o.list]; })]);
     if (key !== CTL.key) { CTL.key = key; drawOptions(q('.c-opts'), opts); }
     var how = src === 'tv' ? (TVC.st.how ? [TVC.st.how.video, TVC.st.how.audio, TVC.st.how.tv] : []) : howLines('Chromecast', NOW.mode, NOW.dec);
     var hk = how.join('|');
@@ -1253,13 +1258,13 @@
     if (same) { toast('Esa tele ya estaba vinculada.'); return true; }
     var scanned = PAIR_SCANNED; PAIR_SCANNED = false;
     if (!scanned && !confirm('¿Vincular la tele "' + name + '" a este celular?' +
-      (TVS.some(function (t) { return t.name === name; }) ? ' Reemplaza a la que ya tenías con ese nombre.' : ''))) return true;
+      '')) return true;
     addTv(m[1], m[2], name);
     return true;
   }
   function addTv(room, key, name) {
-    // a TV with the same name got a new code: the old one no longer works
-    TVS.filter(function (t) { return t.room === room || t.name === name; }).forEach(tvForget);
+    // only the same room is the same TV: two TVs can share a name ("LG")
+    TVS.filter(function (t) { return t.room === room; }).forEach(tvForget);
     var tv = { room: room, key: key, name: name };
     TVS.push(tv); saveTvs(); tvConnect(tv);
     toast('Listo: ya podés manejar la tele ' + name + ' desde acá.');
@@ -1298,6 +1303,7 @@
         var st = JSON.parse(new TextDecoder().decode(plain));
         if (st && st.tv !== undefined) {
           t.st = st; t.stAt = Date.now();
+          if (st.now) t.skew = st.now - Date.now();
           if (st.model && t.model !== st.model) { t.model = String(st.model).slice(0, 60); saveTvs(); }
           tvChanged(t);
         }
@@ -1308,7 +1314,7 @@
     var ws = t.ws;
     if (!ws || ws.readyState !== 1) return false;
     var iv = crypto.getRandomValues(new Uint8Array(12));
-    obj.ts = Date.now(); // the TV takes each command once and only while fresh
+    obj.ts = Date.now() + (t.skew || 0); // the TV takes each command once and only while fresh (in its own clock)
     tvKey(t).then(function (k) {
       return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, k, new TextEncoder().encode(JSON.stringify(obj)));
     }).then(function (c) {
@@ -1351,7 +1357,24 @@
   // While the page is open it waits in the relay lobby of the house (same Plex server and same public IP); a TV with
   // Plex Sleek open that this phone doesn't have shows up as a notice.
   var LOB = { ws: null, srv: '', me: '', shown: null };
-  function lobbyIgnored() { try { return JSON.parse(localStorage.getItem('ps.tvIgnore') || '[]'); } catch (e) { return []; } }
+  // "Ahora no" on a notice: that TV isn't offered again for a week
+  function lobbyIgnoreList() {
+    var l; try { l = JSON.parse(localStorage.getItem('ps.tvIgnore') || '[]'); } catch (e) { l = []; }
+    return l.filter(function (x) { return x && x.k && x.until > Date.now(); });
+  }
+  function lobbyIgnored() { return lobbyIgnoreList().map(function (x) { return x.k; }); }
+  function lobbyIgnore(k) {
+    var l = lobbyIgnoreList(); l.push({ k: k, until: Date.now() + 7 * 864e5 });
+    localStorage.setItem('ps.tvIgnore', JSON.stringify(l.slice(-20)));
+  }
+  // a notice whose TV stopped announcing itself (closed, signed in another way) goes away
+  setInterval(function () {
+    var b = $('newtv');
+    if (b && Date.now() - (b._seen || 0) > 75000) b.remove();
+    if (LOB.ws && LOB.ws.readyState === 1) LOB.ws.send(JSON.stringify({ t: 'hi' }));
+    if (SIGNIN.ws && SIGNIN.ws.readyState === 1) SIGNIN.ws.send(JSON.stringify({ t: 'hi' }));
+  }, 30000);
+  function noticeFor(key) { var b = $('newtv'); return b && b._key === key ? b : null; }
   function lobbyTick() {
     if (!window.Link || !Link.ok || RELAY.indexOf('RELAY_SUBDOMAIN') >= 0) return;
     var want = SRV && !document.hidden ? SRV.id : '';
@@ -1372,6 +1395,8 @@
   function lobbySend(m) { if (LOB.ws && LOB.ws.readyState === 1) LOB.ws.send(JSON.stringify(m)); }
   function lobbyOn(m) {
     if (m.t === 'tv' && m.id && m.pub && m.tag) {
+      var shown = noticeFor(m.tag);
+      if (shown) { shown._tv = m; shown._seen = Date.now(); return; } // the same TV again: keep the notice current
       if (lobbyIgnored().indexOf(m.tag) >= 0) return;
       Promise.all(TVS.map(function (t) { return t.tag || Link.roomTag(t.room).then(function (g) { t.tag = g; return g; }); })).then(function (tags) {
         var known = TVS[tags.indexOf(m.tag)];
@@ -1387,15 +1412,18 @@
       var c = LOB.claim; LOB.claim = null; clearTimeout(c.timer);
       Link.derive(c.kp, c.tv.pub).then(function (keys) { return Link.open(keys, m.iv, m.d); }).then(function (p) {
         if (!p || !/^[0-9a-f]{32}$/.test(p.room) || !/^[A-Za-z0-9_-]{22}$/.test(p.key)) throw new Error('respuesta rara');
-        addTv(p.room, p.key, String(p.name || c.tv.name || 'Tele').slice(0, 40));
-        var b = $('newtv'); if (b) b.remove();
+        var tv = addTv(p.room, p.key, String(p.name || c.tv.name || 'Tele').slice(0, 40));
+        tv.model = String(c.tv.model || '').slice(0, 60); tv.tag = c.tv.tag; saveTvs();
+        var b = noticeFor(c.tv.tag); if (b) b.remove();
       }).catch(function (e) { toast('No se pudo vincular: ' + e.message); });
     }
   }
-  // a notice at the bottom: what the TV is, what it is offering, one button; the X keeps it from coming back
-  function tvNotice(tv, sub, label, act) {
+  // a notice at the bottom: what the TV is, what it is offering, one button; the X hides it for a week.
+  // key: which TV it is (its room tag, or "signin:" name and model); act gets the TV as last announced
+  function tvNotice(tv, key, sub, label, act) {
     if ($('newtv')) return;
     var box = el('div'); box.id = 'newtv';
+    box._key = key; box._tv = tv; box._seen = Date.now();
     var txt = el('div', 'nt-t');
     txt.appendChild(el('b', null, String(tv.name || 'Tele').slice(0, 40)));
     if (tv.model) txt.appendChild(el('span', 'nt-m', String(tv.model).slice(0, 60)));
@@ -1404,12 +1432,9 @@
     x.setAttribute('aria-label', 'Ahora no');
     box.appendChild(x); box.appendChild(txt); box.appendChild(go);
     document.body.appendChild(box);
-    x.onclick = function () {
-      var ign = lobbyIgnored(); ign.push(tv.tag || 'signin:' + tv.name); localStorage.setItem('ps.tvIgnore', JSON.stringify(ign.slice(-20)));
-      box.remove();
-    };
+    x.onclick = function () { lobbyIgnore(key); box.remove(); };
     function busy(on) { go.disabled = on; go.textContent = on ? 'Un momento…' : label; }
-    go.onclick = function () { busy(true); act(busy); };
+    go.onclick = function () { busy(true); act(busy, box._tv); };
   }
   function lobbyClaim(tv, busy) {
     Link.keypair().then(function (kp) {
@@ -1424,26 +1449,60 @@
     }).catch(function (e) { if (busy) busy(false); toast('No se pudo vincular: ' + e.message); });
   }
   function newTvNotice(tv) {
-    // a TV this phone just signed in: link it right away, no second question
-    var at = +(sessionStorage.getItem('ps.signedInAt') || 0);
-    if (at && Date.now() - at < 600000) { sessionStorage.removeItem('ps.signedInAt'); return lobbyClaim(tv, null); }
-    tvNotice(tv, 'Tele nueva en tu casa con Plex Sleek', 'Vincular', function (busy) { lobbyClaim(tv, busy); });
+    // the TV this phone just signed in (same name and model): link it right away, no second question
+    var at = +(sessionStorage.getItem('ps.signedInAt') || 0), which = sessionStorage.getItem('ps.signedInTv');
+    if (at && Date.now() - at < 600000 && which === (tv.name || '') + '|' + (tv.model || '')) {
+      sessionStorage.removeItem('ps.signedInAt'); sessionStorage.removeItem('ps.signedInTv');
+      return lobbyClaim(tv, null);
+    }
+    tvNotice(tv, tv.tag, 'Tele nueva en tu casa con Plex Sleek', 'Vincular', function (busy, now) { lobbyClaim(now, busy); });
   }
-  // a TV of the house still at the Plex sign-in (same public IP): it makes a sign-in request of its own and this
-  // phone opens Plex's page for it (app.plex.tv/auth), where you approve it; Plex brings you back here after
+  // a TV of the house still at the Plex sign-in (same public IP). You type the code the TV shows: its answer (a sign-in
+  // request of its own) comes under a key made of that code, so only the TV on your screen can answer. Then this phone
+  // opens Plex's page for that request (app.plex.tv/auth), you approve it, and Plex brings you back here.
   function signinNotice(tv) {
-    tvNotice(tv, 'Tele sin sesión de Plex', 'Iniciar sesión', function (busy) {
-      var me = window.Link ? Link.id() : String(Math.random()).slice(2);
-      SIGNIN.wait = { me: me, timer: setTimeout(function () {
-        SIGNIN.wait = null; busy(false); toast('La tele no respondió: fijate que siga en la pantalla de entrar a Plex.');
-      }, 10000), go: function (m) {
-        sessionStorage.setItem('ps.signedInAt', String(Date.now()));
-        location.href = 'https://app.plex.tv/auth#?' + qs({ clientID: m.cid, code: m.code, forwardUrl: location.href.split('#')[0],
-          'context[device][product]': 'Plex Sleek', 'context[device][device]': tv.name || 'TV' });
-      } };
-      if (!SIGNIN.ws || SIGNIN.ws.readyState !== 1) { clearTimeout(SIGNIN.wait.timer); SIGNIN.wait = null; busy(false); toast('Sin conexión, probá de nuevo.'); return; }
-      SIGNIN.ws.send(JSON.stringify({ t: 'want', to: tv.id, from: me, srv: SRV ? SRV.id : '' }));
+    tvNotice(tv, signinKey(tv), 'Tele sin sesión de Plex', 'Iniciar sesión', function (busy, now) {
+      busy(false);
+      var b = $('newtv'); if (b) b.remove();
+      signinAsk(now);
     });
+  }
+  function signinKey(tv) { return 'signin:' + (tv.name || '') + '|' + (tv.model || ''); }
+  function signinAsk(tv) {
+    var pop = popup('sheet', 'Iniciar sesión en ' + (tv.name || 'la tele')), box = pop.box;
+    box.appendChild(el('div', 'sh-line', 'Escribí el código que aparece en la tele, debajo de "plex.tv/link".'));
+    var inp = el('input', 'code-in'); inp.maxLength = 8; inp.autocomplete = 'off'; inp.setAttribute('autocapitalize', 'characters');
+    inp.placeholder = 'ABCD';
+    var go = el('button', 'btn primary', 'Continuar');
+    box.appendChild(inp); box.appendChild(go);
+    setTimeout(function () { inp.focus(); }, 50);
+    inp.onkeydown = function (e) { if (e.key === 'Enter') go.onclick(); };
+    go.onclick = function () {
+      var code = inp.value.replace(/\s+/g, '').toUpperCase();
+      if (code.length < 4) { toast('Falta el código de la tele.'); return; }
+      if (!SIGNIN.ws || SIGNIN.ws.readyState !== 1) { toast('Sin conexión, probá de nuevo.'); return; }
+      go.disabled = true; go.textContent = 'Un momento…';
+      var me = Link.id();
+      function fail(msg) { SIGNIN.wait = null; go.disabled = false; go.textContent = 'Continuar'; toast(msg); }
+      Link.keypair().then(function (kp) {
+        return Link.pub(kp).then(function (pub) {
+          SIGNIN.wait = { me: me, timer: setTimeout(function () {
+            if (SIGNIN.wait && SIGNIN.wait.me === me) fail('La tele no respondió: fijate que siga en la pantalla de entrar a Plex.');
+          }, 10000) };
+          SIGNIN.wait.got = function (m) {
+            Link.derive(kp, m.pub, code).then(function (keys) { return Link.open(keys, m.iv, m.d); }).then(function (r) {
+              if (!r || !r.code || !r.cid) throw new Error('x');
+              sessionStorage.setItem('ps.signedInAt', String(Date.now()));
+              sessionStorage.setItem('ps.signedInTv', (tv.name || '') + '|' + (tv.model || ''));
+              pop.close();
+              location.href = 'https://app.plex.tv/auth#?' + qs({ clientID: r.cid, code: r.code, forwardUrl: location.href.split('#')[0],
+                'context[device][product]': 'Plex Sleek', 'context[device][device]': tv.name || 'TV' });
+            }).catch(function () { fail('Ese código no coincide con el de la tele.'); });
+          };
+          SIGNIN.ws.send(JSON.stringify({ t: 'want', to: tv.id, from: me, pub: pub, srv: SRV ? SRV.id : '' }));
+        });
+      }).catch(function (e) { fail('No se pudo: ' + e.message); });
+    };
   }
   // the sign-in lobby: only while the page is visible and signed in
   var SIGNIN = { ws: null };
@@ -1459,8 +1518,10 @@
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       // just back from signing a TV in: it still shows its sign-in for a few seconds, don't offer it again
       var at = +(sessionStorage.getItem('ps.signedInAt') || 0), fresh = at && Date.now() - at < 120000;
-      if (m.t === 'signin' && m.id && !fresh && lobbyIgnored().indexOf('signin:' + m.name) < 0) signinNotice(m);
-      else if (m.t === 'auth' && SIGNIN.wait && m.to === SIGNIN.wait.me && m.code && m.cid) { var w = SIGNIN.wait; SIGNIN.wait = null; clearTimeout(w.timer); w.go(m); }
+      var sk = m.t === 'signin' && m.id ? signinKey(m) : '', open = sk && noticeFor(sk);
+      if (open) { open._tv = m; open._seen = Date.now(); }
+      else if (sk && !fresh && lobbyIgnored().indexOf(sk) < 0) signinNotice(m);
+      else if (m.t === 'auth' && SIGNIN.wait && m.to === SIGNIN.wait.me && m.pub && m.iv && m.d) { var w = SIGNIN.wait; clearTimeout(w.timer); w.got(m); }
     };
   }
   setInterval(signinTick, 5000);
@@ -1499,7 +1560,7 @@
         t.online, function () {
           if (!t.online) { toast('Abrí Plex Sleek en la tele ' + t.name + ' y probá de nuevo.'); return; }
           if (!it) {
-            if (tvPlaying(t)) { TVC = t; close(); openCtl(); }
+            if (tvPlaying(t)) { TVC = t; close(); openCtl('tv'); }
             else toast(t.name + ' está lista: elegí qué ver y mandalo con este botón.');
             return;
           }
@@ -1515,7 +1576,8 @@
       !!CAST.ctx, function () {
         close();
         if (it) return castItem(it, offset());
-        if (dev) { if (NOW) openCtl(); else CAST.ctx.endCurrentSession(true); return; }
+        if (!CAST.ctx) return toast('Para el Chromecast hace falta Chrome en Android.');
+        if (dev) { if (NOW) openCtl('cast'); else CAST.ctx.endCurrentSession(true); return; }
         CAST.ctx.requestSession().catch(function () {});
       });
     box.appendChild(list);

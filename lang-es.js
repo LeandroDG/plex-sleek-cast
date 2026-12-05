@@ -201,6 +201,7 @@ I18N.es = {
   'player.retrying': 'Reintentando con otra conversión…',
   'player.cantPlay': 'No se pudo reproducir',
   'remote.title': 'Control desde el celular',
+  'remote.phoneLinked': 'Se vinculó un celular a esta tele (Ajustes > Control desde el celular para desvincular)',
   'remote.scan': 'Escaneá este código con la cámara del celular',
   'remote.scanHint': 'y manejá la tele desde Plex Sleek',
   'remote.connecting': 'Conectando…',

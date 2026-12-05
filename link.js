@@ -42,14 +42,15 @@
     keypair: function () { return S.generateKey(EC, false, ['deriveBits']); },
     // "x.y" of the public point (JWK: Chromium 53 can't export EC keys raw)
     pub: function (kp) { return S.exportKey('jwk', kp.publicKey).then(function (j) { return j.x + '.' + j.y; }); },
-    // -> {aes}: the key the pairing travels under
-    derive: function (kp, peerPub) {
+    // -> {aes}: the key the pairing travels under. extra (the code on the TV's screen, for the sign-in) goes into it:
+    // a device that hasn't seen the screen can't make or open what travels under it
+    derive: function (kp, peerPub, extra) {
       var xy = String(peerPub).split('.');
       return S.importKey('jwk', { kty: 'EC', crv: 'P-256', x: xy[0], y: xy[1], ext: true }, EC, false, []).then(function (peer) {
         return S.deriveBits({ name: 'ECDH', public: peer }, kp.privateKey, 256);
       }).then(function (bits) {
         bits = new Uint8Array(bits);
-        return S.digest('SHA-256', concat(bits, utf8('plexsleek-link')));
+        return S.digest('SHA-256', concat(bits, utf8('plexsleek-link' + (extra ? ':' + String(extra).toUpperCase() : ''))));
       }).then(function (k) {
         return S.importKey('raw', new Uint8Array(k).slice(0, 16), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
       }).then(function (aes) { return { aes: aes }; });
