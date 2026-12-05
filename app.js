@@ -342,22 +342,18 @@
     if (it.contentRating) meta.push(it.contentRating);
     d.appendChild(el('div', 'meta', meta.join(' · ')));
     var acts = el('div', 'actions');
+    // watching here comes first; sending it elsewhere (Chromecast, a TV with Plex Sleek) is one button with a picker
+    var play = el('button', 'btn primary', it.viewOffset ? 'Ver desde ' + fmt(it.viewOffset) : 'Ver');
+    play.onclick = function () { playHere(it, PC.resumeAt(it)); };
+    acts.appendChild(play);
     if (it.viewOffset) {
-      var resume = el('button', 'btn primary', 'Castear desde ' + fmt(it.viewOffset));
-      resume.onclick = function () { castItem(it, PC.resumeAt(it)); };
-      acts.appendChild(resume);
       var fromStart = el('button', 'btn', 'Desde el principio');
-      fromStart.onclick = function () { castItem(it, 0); };
+      fromStart.onclick = function () { playHere(it, 0); };
       acts.appendChild(fromStart);
-    } else {
-      var play = el('button', 'btn primary', 'Castear');
-      play.onclick = function () { castItem(it, 0); };
-      acts.appendChild(play);
     }
-    var here = el('button', 'btn', 'Ver en el celular');
-    here.onclick = function () { playHere(it, PC.resumeAt(it)); };
-    acts.appendChild(here);
-    tvButtons(it, acts);
+    var send = el('button', 'btn', 'Enviar a…');
+    send.onclick = function () { sendPicker(it); };
+    acts.appendChild(send);
     if (it.type === 'episode') {
       var toShow = el('button', 'btn', 'Ver la serie');
       toShow.onclick = function () { go('#/item/' + it.grandparentRatingKey); };
@@ -1108,7 +1104,6 @@
   function tvChanged(t) {
     if (!tvPlaying(TVC)) TVC = TVS.filter(tvPlaying)[0] || (TVC && TVC.online ? TVC : null);
     tvBar();
-    Array.prototype.forEach.call(document.querySelectorAll('[data-tv="' + t.room + '"]'), function (b) { tvBtnLabel(b, t); });
   }
   function tvPos(st, at) { return Math.min(st.dur || Infinity, (st.pos || 0) + (st.paused || st.ended ? 0 : (Date.now() - at) * (st.speed || 1))); }
   function tvBar() {
@@ -1132,23 +1127,45 @@
       else tvConnect(t);
     });
   });
-  function tvBtnLabel(b, t) {
-    b.textContent = 'Ver en ' + t.name + (t.online ? '' : ' (app cerrada)');
-    b.classList.toggle('off', !t.online);
-  }
-  // "Ver en LG": the TV resumes where it was left, the same as choosing it on the TV
-  function tvButtons(it, acts) {
+
+  // Enviar a...: the TVs paired with this phone (whether their Plex Sleek app is open right now) and Chromecast, which
+  // opens Chrome's own device list (a web page can't list Cast devices itself)
+  function sendPicker(it) {
+    var old = $('sheet'); if (old) old.remove();
+    var box = el('div'); box.id = 'sheet';
+    box.appendChild(el('h3', null, 'Enviar a…'));
+    var fromStart = null;
+    if (it.viewOffset) {
+      var lab = el('label', 'subs'); fromStart = el('input'); fromStart.type = 'checkbox';
+      lab.appendChild(fromStart); lab.appendChild(el('span', null, 'Desde el principio (si no, sigue desde ' + fmt(it.viewOffset) + ')'));
+      box.appendChild(lab);
+    }
+    function offset() { return fromStart && fromStart.checked ? 0 : PC.resumeAt(it); }
+    function close() { box.remove(); }
+    var list = el('div', 'send-list');
+    function option(name, state, ok, fn) {
+      var b = el('button', 'send-opt' + (ok ? '' : ' off'));
+      b.appendChild(el('div', 'so-n', name)); b.appendChild(el('div', 'so-s', state));
+      b.onclick = function () { fn(); };
+      list.appendChild(b);
+      return b;
+    }
     TVS.forEach(function (t) {
-      var b = el('button', 'btn');
-      b.setAttribute('data-tv', t.room);
-      tvBtnLabel(b, t);
-      b.onclick = function () {
-        if (!t.online) { toast('Abrí Plex Sleek en la tele ' + t.name + ' y probá de nuevo.'); return; }
-        tvSend(t, { c: 'play', rk: it.ratingKey, srv: SRV.id });
-        TVC = t; toast('Abriendo en ' + t.name + '…');
-      };
-      acts.appendChild(b);
+      option(t.name, t.online ? (tvPlaying(t) ? 'Plex Sleek abierto · reproduciendo ' + (t.st.title || '') : 'Plex Sleek abierto') : 'App cerrada: abrila en la tele',
+        t.online, function () {
+          if (!t.online) { toast('Abrí Plex Sleek en la tele ' + t.name + ' y probá de nuevo.'); return; }
+          tvSend(t, { c: 'play', rk: it.ratingKey, srv: SRV.id, off: offset(), restart: !!(fromStart && fromStart.checked) });
+          TVC = t; close(); toast('Abriendo en ' + t.name + '…');
+        });
     });
+    var cs = CAST.ctx && CAST.ctx.getCurrentSession(), dev = cs && cs.getCastDevice && cs.getCastDevice();
+    option(dev ? 'Chromecast: ' + dev.friendlyName : 'Chromecast', dev ? 'Conectado' : CAST.ctx ? 'Elegís el dispositivo en la lista de Chrome' : 'Solo desde Chrome en Android',
+      !!CAST.ctx, function () { close(); castItem(it, offset()); });
+    box.appendChild(list);
+    box.appendChild(el('div', 'meta', TVS.length ? 'Para sumar otra tele con Plex Sleek: en la tele, Ajustes > Control desde el celular, y escaneá el código.'
+      : 'Para manejar una tele con Plex Sleek: en la tele, Ajustes > Control desde el celular, y escaneá el código con la cámara.'));
+    var x = el('button', 'btn', 'Cerrar'); x.onclick = close; box.appendChild(x);
+    document.body.appendChild(box);
   }
   function b64u(bytes) {
     var s = '';

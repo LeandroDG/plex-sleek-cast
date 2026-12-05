@@ -109,3 +109,10 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 .h-pause .hp-sum { font-size: 14px; line-height: 1.45; color: #ddd; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .h-pause .actions { margin-top: 16px; }
 .h-pause .hp-next { margin-top: 14px; color: var(--dim); font-size: 13px; }
+.send-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 12px; }
+.send-opt { text-align: left; padding: 12px 14px; border-radius: 8px; background: #2c2c34; }
+.send-opt.off { opacity: .55; }
+.send-opt .so-n { font-weight: 600; font-size: 15px; }
+.send-opt .so-s { color: var(--dim); font-size: 13px; margin-top: 2px; }
+#sheet .meta { color: var(--dim); font-size: 13px; margin-bottom: 10px; }
+#sheet .subs input { width: 20px; height: 20px; accent-color: var(--acc); }
