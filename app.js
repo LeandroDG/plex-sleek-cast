@@ -40,6 +40,34 @@
     return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(new Error('timeout')); }, ms); })]);
   }
 
+  // ---------- shared with the TV app: texts (lang-es.js) and Plex logic (plexcore.js) ----------
+  var I18N = window.I18N || {};
+  function hasText(key) { return !!(I18N.es && I18N.es[key] !== undefined); }
+  function t(key, vars) {
+    var s = I18N.es && I18N.es[key] !== undefined ? I18N.es[key] : key;
+    if (vars) s = s.replace(/\{(\w+)\}/g, function (m, k) { return vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : m; });
+    return s;
+  }
+  var PC = PlexCore.make({ api: function (path, params) { return api(path, params); }, t: t, hasText: hasText,
+    caps: function () { return { hdr: false, dv: false }; }, owned: function () { return !!(SRV && SRV.owned); } });
+  // Preferences (same meaning as the TV's Ajustes): max quality, Plex Pass audio enhancements, autoplay
+  var PREFS = {};
+  try { PREFS = JSON.parse(localStorage.getItem('ps.prefs') || '{}') || {}; } catch (e) { PREFS = {}; }
+  if (PREFS.maxQ === undefined) PREFS.maxQ = 0;
+  if (PREFS.autoplay === undefined) PREFS.autoplay = 1;
+  var AUTOPLAY_S = [0, 5, 10];
+  function savePrefs() { localStorage.setItem('ps.prefs', JSON.stringify(PREFS)); }
+  var FX = { ok: null };
+  function checkFx() {
+    if (FX.ok !== null || !SRV) return Promise.resolve(FX.ok);
+    FX.ok = false;
+    return PC.fxSupported().then(function (ok) { FX.ok = ok; return ok; }).catch(function () { FX.ok = null; return false; });
+  }
+  function audioFx(it) {
+    var a = PC.selected(PC.partOf(it), 2);
+    return !!FX.ok && (!!PREFS.boostDialog || (!!PREFS.normalizeLoudness && !!(a && a.canNormalizeLoudness)));
+  }
+
   // ---------- plex.tv ----------
   function ptv(path, method, token) {
     var h = Object.assign({}, HEADERS);
@@ -91,7 +119,7 @@
           // with the token the server answers with CORS for this page; without it, only for app.plex.tv
           return withTimeout(fetch(base + '/identity?X-Plex-Token=' + encodeURIComponent(res.accessToken || ''), { headers: { Accept: 'application/json' } }), 5000).then(function (r) {
             if (!r.ok) throw new Error(r.status);
-            return { base: base, token: res.accessToken, name: res.name, id: res.clientIdentifier };
+            return { base: base, token: res.accessToken, name: res.name, id: res.clientIdentifier, owned: !!res.owned };
           });
         }));
       }
@@ -129,29 +157,51 @@
     return (part.Stream || []).filter(function (x) { return x.streamType === 3; });
   }
   function subChosen(it) { return subStreams(it).filter(function (x) { return x.selected; })[0] || null; }
-  function setSub(it, id) {
-    var part = (((it.Media || [])[0] || {}).Part || [])[0] || {};
-    subStreams(it).forEach(function (x) { x.selected = x.id === id; });
-    return fetch(url('/library/parts/' + part.id, { subtitleStreamID: id || 0, allParts: 1 }), { method: 'PUT' }).then(function (r) {
+  // audio (type 2) or subtitle (type 3) track: saved in Plex, so every Plex app (the TV's too) starts with it
+  function setStream(it, type, id) {
+    var part = PC.partOf(it), q = { allParts: 1 };
+    PC.streams(part, type).forEach(function (x) { x.selected = x.id === id; });
+    q[type === 2 ? 'audioStreamID' : 'subtitleStreamID'] = id || 0;
+    return fetch(url('/library/parts/' + part.id, q), { method: 'PUT' }).then(function (r) {
       if (!r.ok) throw new Error('servidor ' + r.status);
     });
   }
-  function subPicker(it) {
-    var subs = subStreams(it);
-    if (!subs.length) return null;
+  function trackPicker(it, type) {
+    var list = PC.streams(PC.partOf(it), type);
+    if (type === 3 ? !list.length : list.length < 2) return null;
     var row = el('label', 'subs'), sel = el('select');
-    row.appendChild(el('span', null, 'Subtítulos'));
-    var none = el('option', null, 'Sin subtítulos'); none.value = '0'; sel.appendChild(none);
-    subs.forEach(function (x) {
-      var o = el('option', null, x.extendedDisplayTitle || x.displayTitle || x.language || x.codec);
-      o.value = String(x.id); if (x.selected) o.selected = true;
+    row.appendChild(el('span', null, type === 2 ? 'Audio' : 'Subtítulos'));
+    if (type === 3) { var none = el('option', null, 'Sin subtítulos'); none.value = '0'; sel.appendChild(none); }
+    var chosen = PC.selected(PC.partOf(it), type) || (type === 2 ? list[0] : null);
+    list.forEach(function (x) {
+      var o = el('option', null, PC.streamLabel(x) + (x.forced ? ' (forzados)' : ''));
+      o.value = String(x.id); if (x === chosen) o.selected = true;
       sel.appendChild(o);
     });
     sel.onchange = function () {
-      setSub(it, +sel.value).catch(function (e) { toast('No se pudo guardar el subtítulo: ' + e.message); });
+      setStream(it, type, +sel.value).catch(function (e) { toast('No se pudo guardar: ' + e.message); });
     };
     row.appendChild(sel);
     return row;
+  }
+  // the file's audio isn't the first track: only the server can switch it (a browser or Chromecast plays the first)
+  function needsServerAudio(it) {
+    var part = PC.partOf(it), a = PC.selected(part, 2), all = PC.streams(part, 2);
+    return !!(a && all.length > 1 && a !== all[0]);
+  }
+
+  // A bottom sheet with lines of text (Info e historial, cómo se reproduce)
+  function sheet(title, lines) {
+    var old = $('sheet'); if (old) old.remove();
+    var box = el('div'); box.id = 'sheet';
+    box.appendChild(el('h3', null, title));
+    var body = el('div', 'sh-body'); box.appendChild(body);
+    function fill(ls) { body.textContent = ''; ls.forEach(function (l) { body.appendChild(el('div', 'sh-line' + (/^\s/.test(l) ? ' sub' : ''), l)); }); }
+    if (lines && lines.then) { fill(['Cargando…']); lines.then(fill, function (e) { fill([e.message]); }); } else fill(lines || []);
+    var ok = el('button', 'btn primary', 'Cerrar');
+    ok.onclick = function () { box.remove(); };
+    box.appendChild(ok);
+    document.body.appendChild(box);
   }
 
   // ---------- views ----------
@@ -192,26 +242,29 @@
   function home() {
     setTitle(SRV ? SRV.name : 'Plex Sleek', false);
     clear();
-    var cw = el('div'), libsBox = el('div');
-    view.appendChild(cw); view.appendChild(libsBox);
-    api('/library/onDeck', { 'X-Plex-Container-Start': 0, 'X-Plex-Container-Size': 20 }).then(function (mc) {
-      var items = mc.Metadata || [];
-      if (!items.length) return;
-      cw.appendChild(el('h2', null, 'Seguir viendo'));
-      var row = el('div', 'row');
-      items.forEach(function (it) { row.appendChild(card(it, true)); });
-      cw.appendChild(row);
-    }).catch(function () {});
-    api('/library/sections').then(function (mc) {
-      var libs = (mc.Directory || []).filter(function (d) { return d.type === 'movie' || d.type === 'show'; });
-      libsBox.appendChild(el('h2', null, 'Bibliotecas'));
+    var mySeq = route.seq;
+    // the same rows as the TV's home (plexcore.js): Seguir viendo, the libraries, then the server's own rows
+    PC.home('es').then(function (h) {
+      if (mySeq !== route.seq) return;
+      function row(title, items, wide) {
+        if (!items.length) return;
+        view.appendChild(el('h2', null, title));
+        var r = el('div', 'row');
+        items.forEach(function (it) { r.appendChild(card(it, wide)); });
+        view.appendChild(r);
+      }
+      row(t('home.continue'), h.deck, true);
+      view.appendChild(el('h2', null, t('home.libraries')));
       var g = el('div', 'libs');
-      libs.forEach(function (d) {
+      h.libs.forEach(function (d) {
         var b = el('button', 'lib', d.title);
         b.onclick = function () { go('#/lib/' + d.key + '/' + encodeURIComponent(d.title)); };
         g.appendChild(b);
       });
-      libsBox.appendChild(g);
+      view.appendChild(g);
+      h.hubs.forEach(function (hub) {
+        row(hub.title, (hub.Metadata || []).filter(function (x) { return /^(movie|show|season|episode)$/.test(x.type); }), hub.type === 'episode');
+      });
     }).catch(function (e) { message('No se pudo leer el servidor: ' + e.message, 'Buscar servidor de nuevo', function () { localStorage.removeItem('ps.server'); boot(); }); });
   }
 
@@ -291,7 +344,7 @@
     var acts = el('div', 'actions');
     if (it.viewOffset) {
       var resume = el('button', 'btn primary', 'Castear desde ' + fmt(it.viewOffset));
-      resume.onclick = function () { castItem(it, it.viewOffset); };
+      resume.onclick = function () { castItem(it, PC.resumeAt(it)); };
       acts.appendChild(resume);
       var fromStart = el('button', 'btn', 'Desde el principio');
       fromStart.onclick = function () { castItem(it, 0); };
@@ -302,7 +355,7 @@
       acts.appendChild(play);
     }
     var here = el('button', 'btn', 'Ver en el celular');
-    here.onclick = function () { playHere(it, it.viewOffset || 0); };
+    here.onclick = function () { playHere(it, PC.resumeAt(it)); };
     acts.appendChild(here);
     tvButtons(it, acts);
     if (it.type === 'episode') {
@@ -311,8 +364,22 @@
       acts.appendChild(toShow);
     }
     d.appendChild(acts);
-    var sp = subPicker(it);
-    if (sp) d.appendChild(sp);
+    [trackPicker(it, 2), trackPicker(it, 3)].forEach(function (r) { if (r) d.appendChild(r); });
+    var more = el('div', 'actions');
+    var seen = el('button', 'btn', it.viewCount ? 'Marcar como no visto' : 'Marcar como visto');
+    seen.onclick = function () {
+      var watched = !it.viewCount;
+      fetch(url(watched ? '/:/scrobble' : '/:/unscrobble', { key: it.ratingKey, identifier: 'com.plexapp.plugins.library' })).then(function (r) {
+        if (!r.ok) throw new Error('servidor ' + r.status);
+        it.viewCount = watched ? 1 : 0; it.viewOffset = 0;
+        seen.textContent = watched ? 'Marcar como no visto' : 'Marcar como visto';
+        toast(watched ? 'Marcado como visto' : 'Marcado como no visto');
+      }).catch(function (e) { toast('No se pudo: ' + e.message); });
+    };
+    var info = el('button', 'btn', t('menu.info'));
+    info.onclick = function () { sheet(t('menu.info'), PC.infoLines(it)); };
+    more.appendChild(seen); more.appendChild(info);
+    d.appendChild(more);
     d.appendChild(el('div', 'sum', it.summary || ''));
     view.appendChild(d);
   }
@@ -375,6 +442,7 @@
   function go(hash) { location.hash = hash; }
   function render() {
     route.seq++; route.onScroll = null;
+    checkFx();
     var h = location.hash.replace(/^#\/?/, '').split('/');
     if (h[0] === 'lib') return library(h[1], decodeURIComponent(h[2] || ''));
     if (h[0] === 'item') return item(h[1]);
@@ -404,6 +472,24 @@
     out.onclick = function () { if (confirm('¿Cerrar sesión de Plex en este celular?')) signOut(); };
     box.appendChild(el('br')); box.appendChild(again); box.appendChild(el('br')); box.appendChild(el('br')); box.appendChild(out);
     view.appendChild(box);
+    // Ajustes, the same ones the TV has for playback
+    var set = el('div', 'center');
+    set.appendChild(el('h2', null, 'Reproducción'));
+    function pick(label, options, value, onChange) {
+      var row = el('label', 'subs'), sel = el('select');
+      row.appendChild(el('span', null, label));
+      options.forEach(function (o, i) { var op = el('option', null, o); op.value = String(i); if (i === value) op.selected = true; sel.appendChild(op); });
+      sel.onchange = function () { onChange(+sel.value); savePrefs(); };
+      row.appendChild(sel); set.appendChild(row);
+    }
+    pick('Calidad máxima', PC.QUALITIES.map(function (q) { return q.label; }), PREFS.maxQ, function (v) { PREFS.maxQ = v; });
+    pick(t('settings.autoplay'), AUTOPLAY_S.map(function (n) { return n ? t('settings.autoplayIn', { n: n }) : t('settings.off'); }), PREFS.autoplay, function (v) { PREFS.autoplay = v; });
+    checkFx().then(function (ok) {
+      if (!ok) return;
+      pick(t('menu.boost'), ['No', 'Sí'], PREFS.boostDialog ? 1 : 0, function (v) { PREFS.boostDialog = !!v; });
+      pick(t('menu.loudness'), ['No', 'Sí'], PREFS.normalizeLoudness ? 1 : 0, function (v) { PREFS.normalizeLoudness = !!v; });
+    });
+    view.appendChild(set);
     // TVs paired with this phone (Plex Sleek on the TV: Ajustes -> Control desde el celular, then scan its code)
     var tvs = el('div', 'center');
     tvs.appendChild(el('h2', null, 'Teles'));
@@ -448,8 +534,15 @@
     if (copy && (hdr || big)) modes.push('copy');
     modes.push('convert');
     if (copy && !(hdr || big)) modes.push('copy');
-    if (subChosen(it)) modes = ['convert'].concat(modes.filter(function (x) { return x !== 'convert'; }));
+    // burned subtitles, audio enhancements, another audio track or a quality cap: only a conversion does them, so
+    // it goes first and the rest stay as fallbacks that play without them
+    if (wantsConvert(it)) modes = ['convert'].concat(modes.filter(function (x) { return x !== 'convert'; }));
     return modes;
+  }
+  function qualityCap() { return PC.QUALITIES[PREFS.maxQ] || PC.QUALITIES[0]; }
+  function wantsConvert(it) {
+    var m = (it.Media || [])[0] || {}, q = qualityCap();
+    return !!subChosen(it) || audioFx(it) || needsServerAudio(it) || !!(q.kbps && m.bitrate && m.bitrate > q.kbps);
   }
   function transcodeParams(it, offset, session, mode) {
     var p = { path: '/library/metadata/' + it.ratingKey, protocol: 'hls', directPlay: 0, directStream: 1, directStreamAudio: 1,
@@ -459,7 +552,13 @@
       'X-Plex-Platform': 'Chrome',
       offset: Math.floor(offset / 1000), videoQuality: 100, maxVideoBitrate: 20000, subtitles: subChosen(it) ? 'burn' : 'none', copyts: 1 };
     // the web profile converts audio to MP3, which the Chromecast's HLS player doesn't take inside TS: AAC instead
-    if (mode === 'convert') p['X-Plex-Client-Profile-Extra'] = 'add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264&audioCodec=aac&replace=true)';
+    if (mode === 'convert') {
+      p['X-Plex-Client-Profile-Extra'] = 'add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264&audioCodec=aac&replace=true)';
+      var q = qualityCap();
+      if (q.kbps) { p.maxVideoBitrate = q.kbps; p.videoResolution = q.res; }
+      var fx = PC.fxParams(PREFS, PC.selected(PC.partOf(it), 2), FX.ok);
+      for (var k in fx) p[k] = fx[k];
+    }
     if (mode === 'copy') {
       // the TV-style profile that also lets HEVC up to 10-bit into the stream (same as the LG and Samsung builds)
       p['X-Plex-Platform'] = 'Samsung Tizen';
@@ -491,7 +590,9 @@
     (s ? Promise.resolve(s) : CAST.ctx.requestSession().then(function () { return CAST.ctx.getCurrentSession(); })).then(function (session) {
       if (!session) throw new Error('sin Chromecast');
       stopNow(false);
-      NOW = { it: it, offset: offset, modes: castModes(it), mode: null, session: null, base: null, lastReport: 0, ended: false, started: false, diag: [] };
+      NOW = { it: it, offset: offset, modes: castModes(it), mode: null, session: null, base: null, lastReport: 0, ended: false, started: false, diag: [], nb: null };
+      var mine = NOW;
+      PC.neighbors(it).then(function (nb) { if (NOW === mine) { mine.nb = nb; navButtons(); } }).catch(function () {});
       listenMedia(session);
       showRemote();
       return castNext(session);
@@ -513,6 +614,7 @@
     now.mode = mode; now.base = null; now.started = false; now.loaded = false;
     now.session = Math.random().toString(36).slice(2);
     var it = now.it, ready, mi;
+    now.dec = null;
     if (mode === 'direct') {
       var part = (((it.Media || [])[0] || {}).Part || [])[0] || {};
       mi = new chrome.cast.media.MediaInfo(url(part.key), 'video/mp4');
@@ -523,6 +625,9 @@
       // the server refuses a stream start whose session has no decision yet: ask for it first
       ready = fetch(url('/video/:/transcode/universal/decision', p), { headers: { Accept: 'application/json' } }).then(function (r) {
         if (!r.ok) { now.att.why = 'el servidor no pudo prepararlo (HTTP ' + r.status + ')'; throw new Error(now.att.why); }
+        return r.json();
+      }).then(function (dec) {
+        now.dec = dec;
         mi = new chrome.cast.media.MediaInfo(url('/video/:/transcode/universal/start.m3u8', p), 'application/x-mpegURL');
         mi.hlsSegmentFormat = chrome.cast.media.HlsSegmentFormat.TS;
         mi.hlsVideoSegmentFormat = chrome.cast.media.HlsVideoSegmentFormat.MPEG2_TS;
@@ -637,7 +742,9 @@
     }
     if (e.field === 'playerState' && p.playerState === chrome.cast.media.PlayerState.IDLE && NOW.started) {
       NOW.ended = !p.isMediaLoaded || p.currentTime * 1000 + (NOW.base || 0) > (NOW.it.duration || 0) - 60000;
+      var nb = NOW.nb, ended = NOW.ended;
       stopNow();
+      if (ended && nb && nb.next) upNext(nb.next, function () { playFull(nb.next, 'cast'); });
       return;
     }
     updateRemote();
@@ -651,6 +758,13 @@
     var poster = it.type === 'episode' ? (it.grandparentThumb || it.thumb) : it.thumb;
     $('r-art').style.backgroundImage = poster ? 'url("' + img(poster, 80, 120) + '")' : '';
     $('r-time').textContent = 'Cargando…';
+    navButtons();
+  }
+  // previous / next episode on the bar while casting, when there are any
+  function navButtons() {
+    var nb = NOW && NOW.nb, r = $('remote');
+    r.classList.toggle('nav', !!(nb && (nb.next || nb.prev)));
+    if (!r.classList.contains('tv')) { $('r-prev').disabled = !(nb && nb.prev); $('r-next').disabled = !(nb && nb.next); }
   }
   var seeking = false;
   function updateRemote() {
@@ -673,8 +787,30 @@
   };
   $('r-back10').onclick = function () { if (tvMode()) return tvCmd({ c: 'seekBy', s: -10 }); seekBy(-10); };
   $('r-fwd30').onclick = function () { if (tvMode()) return tvCmd({ c: 'seekBy', s: 30 }); seekBy(30); };
-  $('r-prev').onclick = function () { if (tvMode()) tvCmd({ c: 'prev' }); };
-  $('r-next').onclick = function () { if (tvMode()) tvCmd({ c: 'next' }); };
+  $('r-prev').onclick = function () {
+    if (tvMode()) return tvCmd({ c: 'prev' });
+    if (NOW && NOW.nb && NOW.nb.prev) playFull(NOW.nb.prev, 'cast');
+  };
+  $('r-next').onclick = function () {
+    if (tvMode()) return tvCmd({ c: 'next' });
+    // jumping ahead early keeps its resume point instead of marking it watched
+    if (NOW && NOW.nb && NOW.nb.next) { NOW.ended = nowPos() > (NOW.it.duration || 0) * 0.9; playFull(NOW.nb.next, 'cast'); }
+  };
+  $('r-info').onclick = function () {
+    if (tvMode()) {
+      var rk = TVC.st.rk;
+      return sheet(t('menu.info'), api('/library/metadata/' + rk).then(function (mc) {
+        var it = (mc.Metadata || [])[0];
+        if (!it) return ['No se encontró en el servidor.'];
+        return PC.infoLines(it).then(function (lines) { return ['En ' + TVC.name + ' (cómo lo reproduce: en la tele, menú ▼ > Info)', ''].concat(lines); });
+      }));
+    }
+    if (!NOW) return;
+    var now = NOW;
+    sheet('Cómo se reproduce', PC.infoLines(now.it).then(function (info) {
+      return howLines('Chromecast', now.mode, now.dec).concat([''], info);
+    }));
+  };
   $('r-stop').onclick = function () {
     if (tvMode()) { tvCmd({ c: 'stop' }); TVC.st.a = 0; tvBar(); return; }
     if (CAST.ctl) CAST.ctl.stop(); stopNow();
@@ -700,6 +836,42 @@
   };
   window.addEventListener('pagehide', function () { if (NOW) report(CAST.player && CAST.player.isPaused ? 'paused' : 'playing'); });
 
+  // ---------- next episode, info (cast and phone) ----------
+  // An item from a list lacks its streams: fetch it whole before playing it
+  function playFull(it, where) {
+    api('/library/metadata/' + it.ratingKey).then(function (mc) {
+      var full = (mc.Metadata || [])[0];
+      if (!full) throw new Error('no encontrado');
+      if (where === 'cast') castItem(full, 0); else playHere(full, 0);
+    }).catch(function (e) { toast('No se pudo abrir: ' + e.message); });
+  }
+  // "Sigue en 5 s" after an episode ends, with Ver ahora / Cancelar; off when Autoplay is off
+  function upNext(next, go) {
+    var secs = AUTOPLAY_S[PREFS.autoplay] || 0, old = $('upnext');
+    if (old) old.remove();
+    if (!secs) return;
+    var box = el('div'); box.id = 'upnext';
+    var txt = el('div', 'un-t'), btns = el('div', 'actions');
+    var now = el('button', 'btn primary', 'Ver ahora'), no = el('button', 'btn', 'Cancelar');
+    box.appendChild(txt); btns.appendChild(now); btns.appendChild(no); box.appendChild(btns);
+    document.body.appendChild(box);
+    var left = secs, timer = null;
+    function draw() { txt.textContent = 'Sigue ' + (next.type === 'episode' ? 'T' + next.parentIndex + 'E' + next.index + ' · ' : '') + next.title + ' en ' + left + ' s'; }
+    function done() { clearInterval(timer); box.remove(); }
+    now.onclick = function () { done(); go(); };
+    no.onclick = done;
+    draw();
+    timer = setInterval(function () { if (!box.parentNode) return clearInterval(timer); if (--left <= 0) { done(); go(); } else draw(); }, 1000);
+  }
+  // what is happening to the stream, for the info sheet: the device, then the server's decision per track
+  function howLines(where, mode, dec) {
+    var name = { direct: 'archivo original', copy: 'video copiado (HEVC)', convert: 'convertido a H.264', pass: 'video copiado' }[mode] || mode || '?';
+    var out = ['En ' + where + ': ' + name];
+    if (mode === 'direct') out.push(t('how.direct'));
+    else if (dec) out = out.concat(PC.decisionLines(dec));
+    return out;
+  }
+
   // ---------- play on the phone ----------
   // The file itself when the browser plays it (MP4 with H.264), otherwise the server's conversion to H.264 over HLS
   // (Chrome on Android plays HLS natively; elsewhere hls.js is loaded for it). Progress is reported to Plex like
@@ -710,7 +882,7 @@
     var ok = /^(mp4|m4v|mov)$/.test(m.container || '') && /^h264$/.test(m.videoCodec || '') && /^(aac|mp3)$/.test(m.audioCodec || '') &&
       v.canPlayType('video/mp4; codecs="avc1.640028"');
     if (!ok) return ['convert'];
-    return subChosen(it) ? ['convert', 'direct'] : ['direct', 'convert'];
+    return wantsConvert(it) ? ['convert', 'direct'] : ['direct', 'convert'];
   }
   function needHlsJs() {
     if (document.createElement('video').canPlayType('application/vnd.apple.mpegurl')) return Promise.resolve(null);
@@ -723,21 +895,63 @@
     });
   }
   function playHere(it, offset) {
+    var wasOpen = !!HERE;
     closeHere();
     var box = el('div'); box.id = 'here';
     var bar = el('div', 'h-bar'), x = el('button', 'icon', '\u2715');
-    x.setAttribute('aria-label', 'Cerrar');
+    var prev = el('button', 'icon', '\u23EE'), next = el('button', 'icon', '\u23ED'), info = el('button', 'icon', '\u24D8');
+    x.setAttribute('aria-label', 'Cerrar'); prev.setAttribute('aria-label', 'Anterior'); next.setAttribute('aria-label', 'Siguiente');
+    info.setAttribute('aria-label', 'Cómo se reproduce');
+    prev.disabled = next.disabled = true;
     bar.appendChild(el('div', 'h-title', it.type === 'episode' ? it.grandparentTitle + ' · T' + it.parentIndex + 'E' + it.index + ' · ' + it.title : it.title));
-    bar.appendChild(x);
+    [prev, next, info, x].forEach(function (b) { bar.appendChild(b); });
     var v = document.createElement('video');
     v.controls = true; v.autoplay = true; v.setAttribute('playsinline', '');
     box.appendChild(bar); box.appendChild(v);
     document.body.appendChild(box);
-    HERE = { it: it, v: v, box: box, offset: offset, modes: hereModes(it), diag: [], base: 0, session: null, hls: null, lastReport: 0 };
+    var h = HERE = { it: it, v: v, box: box, offset: offset, modes: hereModes(it), diag: [], base: 0, session: null, hls: null, lastReport: 0, nb: null };
     x.onclick = function () { history.back(); };
-    history.pushState({ here: 1 }, '');
+    prev.onclick = function () { if (h.nb && h.nb.prev) playFull(h.nb.prev, 'here'); };
+    next.onclick = function () { if (h.nb && h.nb.next) playFull(h.nb.next, 'here'); };
+    info.onclick = function () {
+      sheet('Cómo se reproduce', PC.infoLines(it).then(function (lines) { return howLines('este celular', h.att && h.att.mode, h.dec).concat([''], lines); }));
+    };
+    PC.neighbors(it).then(function (nb) { if (HERE === h) { h.nb = nb; prev.disabled = !nb.prev; next.disabled = !nb.next; } }).catch(function () {});
+    // the pause screen, like the TV's: what is playing and what to do next; a tap elsewhere resumes
+    v.addEventListener('pause', function () {
+      clearTimeout(h.pauseTimer);
+      h.pauseTimer = setTimeout(function () { if (HERE === h && v.paused && !v.ended && !v.seeking) herePause(h); }, 300);
+    });
+    v.addEventListener('play', function () { clearTimeout(h.pauseTimer); hidePause(h); });
+    v.addEventListener('ended', function () {
+      hidePause(h); hereReport('stopped');
+      if (h.nb && h.nb.next) upNext(h.nb.next, function () { if (HERE === h) playFull(h.nb.next, 'here'); });
+    });
+    if (wasOpen) history.replaceState({ here: 1 }, ''); else history.pushState({ here: 1 }, '');
     hereNext();
   }
+  function epTag(x) { return x.type === 'episode' ? 'T' + x.parentIndex + 'E' + x.index + ' · ' : ''; }
+  function herePause(h) {
+    hidePause(h);
+    var it = h.it, o = el('div', 'h-pause');
+    if (it.type === 'episode') o.appendChild(el('div', 'hp-k', it.grandparentTitle));
+    o.appendChild(el('div', 'hp-t', it.title));
+    o.appendChild(el('div', 'hp-s', [it.type === 'episode' ? 'T' + it.parentIndex + ' E' + it.index : it.year,
+      fmt(herePos()) + ' / ' + fmt(it.duration || 0)].filter(Boolean).join(' · ')));
+    if (it.summary) o.appendChild(el('div', 'hp-sum', it.summary));
+    var row = el('div', 'actions');
+    function btn(label, primary, fn) { var b = el('button', 'btn' + (primary ? ' primary' : ''), label); b.onclick = function (e) { e.stopPropagation(); fn(); }; row.appendChild(b); }
+    btn(t('pause.resume'), true, function () { h.v.play(); });
+    // a converted stream starts at the resume point: from the top needs a new one
+    btn(t('pause.restart'), false, function () { if (h.base) playHere(it, 0); else { h.v.currentTime = 0; h.v.play(); } });
+    if (h.nb && h.nb.prev) btn(t('pause.prev'), false, function () { playFull(h.nb.prev, 'here'); });
+    if (h.nb && h.nb.next) btn(t('pause.next'), false, function () { playFull(h.nb.next, 'here'); });
+    o.appendChild(row);
+    if (h.nb && h.nb.next) o.appendChild(el('div', 'hp-next', t('pause.upNext', { title: epTag(h.nb.next) + h.nb.next.title })));
+    o.onclick = function () { h.v.play(); };
+    h.box.appendChild(o); h.pauseEl = o;
+  }
+  function hidePause(h) { if (h.pauseEl) { h.pauseEl.remove(); h.pauseEl = null; } }
   function hereNext() {
     var h = HERE;
     if (!h) return;
@@ -761,11 +975,16 @@
       v.addEventListener('loadedmetadata', function once() { v.removeEventListener('loadedmetadata', once); if (h.offset) v.currentTime = h.offset / 1000; });
       return;
     }
-    var p = transcodeParams(h.it, h.offset, h.session, 'convert');
-    p.maxVideoBitrate = 8000; // a phone screen, maybe on mobile data
-    h.base = null;
+    // the stream covers the whole file and the browser jumps to the resume point, so its own bar shows the real time
+    var p = transcodeParams(h.it, 0, h.session, 'convert');
+    h.base = 0;
+    v.addEventListener('loadedmetadata', function once() { v.removeEventListener('loadedmetadata', once); if (h.offset && HERE === h) v.currentTime = h.offset / 1000; });
+    h.dec = null;
     fetch(url('/video/:/transcode/universal/decision', p), { headers: { Accept: 'application/json' } }).then(function (r) {
       if (!r.ok) { att.why = 'el servidor no pudo prepararlo (HTTP ' + r.status + ')'; throw new Error(att.why); }
+      return r.json();
+    }).then(function (dec) {
+      h.dec = dec;
       return needHlsJs();
     }).then(function (Hls) {
       if (HERE !== h) return;
