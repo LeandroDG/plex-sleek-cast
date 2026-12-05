@@ -340,12 +340,32 @@
     if (h[0] === 'lib') return library(h[1], decodeURIComponent(h[2] || ''));
     if (h[0] === 'item') return item(h[1]);
     if (h[0] === 'search') return search();
+    if (h[0] === 'account') return account();
     home();
   }
   window.addEventListener('hashchange', function () { if (SRV) render(); });
   window.addEventListener('scroll', function () { if (route.onScroll) route.onScroll(); }, { passive: true });
   $('back').onclick = function () { history.back(); };
   $('search-btn').onclick = function () { go('#/search'); };
+  // account: which server it is using, look for it again, or sign out (forgets the token and the server on this phone)
+  function signOut() {
+    if (CAST.ctl && NOW) { try { CAST.ctl.stop(); } catch (e) {} }
+    localStorage.removeItem('ps.userToken'); localStorage.removeItem('ps.server');
+    USER_TOKEN = ''; SRV = null;
+    history.replaceState(null, '', location.pathname); boot();
+  }
+  $('acct-btn').onclick = function () { if (USER_TOKEN && SRV) go('#/account'); };
+  function account() {
+    setTitle('Cuenta', true);
+    clear();
+    var box = el('div', 'center', SRV ? 'Servidor: ' + SRV.name : 'Sin servidor elegido');
+    var again = el('button', 'btn', 'Buscar servidor de nuevo');
+    again.onclick = function () { localStorage.removeItem('ps.server'); SRV = null; history.replaceState(null, '', location.pathname); boot(); };
+    var out = el('button', 'btn primary', 'Cerrar sesión');
+    out.onclick = function () { if (confirm('¿Cerrar sesión de Plex en este celular?')) signOut(); };
+    box.appendChild(el('br')); box.appendChild(again); box.appendChild(el('br')); box.appendChild(el('br')); box.appendChild(out);
+    view.appendChild(box);
+  }
 
   // ---------- cast ----------
   var CAST = { ctx: null, player: null, ctl: null };
