@@ -70,3 +70,16 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 
 #toast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 9; max-width: 90%;
   padding: 10px 16px; border-radius: 20px; background: #2a2a30; font-size: 14px; }
+
+/* the bar driving a TV: previous / next episode instead of the poster */
+#r-prev, #r-next { display: none; }
+#remote.tv #r-prev, #remote.tv #r-next { display: block; }
+#remote.tv #r-art { display: none; }
+#r-row .icon:disabled { opacity: .3; }
+.btn.off { opacity: .55; }
+.tvrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px auto; max-width: 420px; text-align: left; }
+#cast-err { position: fixed; left: 12px; right: 12px; bottom: 24px; z-index: 10; background: #222228; border-radius: 10px; padding: 18px;
+  box-shadow: 0 8px 30px rgba(0,0,0,.6); max-height: 70vh; overflow: auto; }
+#cast-err h3 { margin: 0 0 6px; font-size: 17px; }
+#cast-err .ce-line { margin: 10px 0; font-size: 14px; line-height: 1.4; }
+#cast-err .btn { margin-top: 8px; }

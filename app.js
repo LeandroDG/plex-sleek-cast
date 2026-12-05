@@ -268,6 +268,7 @@
       play.onclick = function () { castItem(it, 0); };
       acts.appendChild(play);
     }
+    tvButtons(it, acts);
     if (it.type === 'episode') {
       var toShow = el('button', 'btn', 'Ver la serie');
       toShow.onclick = function () { go('#/item/' + it.grandparentRatingKey); };
@@ -343,7 +344,7 @@
     if (h[0] === 'account') return account();
     home();
   }
-  window.addEventListener('hashchange', function () { if (SRV) render(); });
+  window.addEventListener('hashchange', function () { takePair(); if (SRV) render(); });
   window.addEventListener('scroll', function () { if (route.onScroll) route.onScroll(); }, { passive: true });
   $('back').onclick = function () { history.back(); };
   $('search-btn').onclick = function () { go('#/search'); };
@@ -365,6 +366,18 @@
     out.onclick = function () { if (confirm('¿Cerrar sesión de Plex en este celular?')) signOut(); };
     box.appendChild(el('br')); box.appendChild(again); box.appendChild(el('br')); box.appendChild(el('br')); box.appendChild(out);
     view.appendChild(box);
+    // TVs paired with this phone (Plex Sleek on the TV: Ajustes -> Control desde el celular, then scan its code)
+    var tvs = el('div', 'center');
+    tvs.appendChild(el('h2', null, 'Teles'));
+    if (!TVS.length) tvs.appendChild(el('div', 'meta', 'Para manejar una tele con Plex Sleek: en la tele andá a Ajustes > Control desde el celular y escaneá el código con la cámara.'));
+    TVS.forEach(function (t) {
+      var row = el('div', 'tvrow');
+      row.appendChild(el('span', null, t.name + (t.online ? ' · conectada' : ' · app cerrada')));
+      var f = el('button', 'btn', 'Olvidar');
+      f.onclick = function () { tvForget(t); account(); };
+      row.appendChild(f); tvs.appendChild(row);
+    });
+    view.appendChild(tvs);
   }
 
   // ---------- cast ----------
@@ -389,8 +402,14 @@
     var m = (it.Media || [])[0] || {}, v = (m.videoCodec || '').toLowerCase(), a = (m.audioCodec || '').toLowerCase();
     var modes = [];
     if (/^(mp4|m4v|mov)$/.test(m.container || '') && /^(h264|hevc|h265)$/.test(v) && /^(aac|mp3|ac3|eac3)$/.test(a)) modes.push('direct');
-    if (v && v !== 'h264') modes.push('copy');
+    // Many Chromecasts take HEVC inside HLS without decoding it (endless spinner), so "copy" goes first only where
+    // converting loses the most: HDR and 4K. Elsewhere it is the fallback.
+    var vs = ((((m.Part || [])[0] || {}).Stream) || []).filter(function (x) { return x.streamType === 1; })[0] || {};
+    var hdr = /smpte2084|arib-std-b67/.test(vs.colorTrc || '') || !!vs.DOVIPresent, big = (m.width || 0) > 1920;
+    var copy = v && v !== 'h264';
+    if (copy && (hdr || big)) modes.push('copy');
     modes.push('convert');
+    if (copy && !(hdr || big)) modes.push('copy');
     return modes;
   }
   function transcodeParams(it, offset, session, mode) {
@@ -431,7 +450,8 @@
     (s ? Promise.resolve(s) : CAST.ctx.requestSession().then(function () { return CAST.ctx.getCurrentSession(); })).then(function (session) {
       if (!session) throw new Error('sin Chromecast');
       stopNow(false);
-      NOW = { it: it, offset: offset, modes: castModes(it), mode: null, session: null, base: null, lastReport: 0, ended: false, started: false };
+      NOW = { it: it, offset: offset, modes: castModes(it), mode: null, session: null, base: null, lastReport: 0, ended: false, started: false, diag: [] };
+      listenMedia(session);
       showRemote();
       return castNext(session);
     }).catch(function (e) {
@@ -446,7 +466,9 @@
     clearTimeout(now.watchdog);
     if (now.session) fire('/video/:/transcode/universal/stop', { session: now.session });
     var mode = now.modes.shift();
-    if (!mode) { stopNow(); toast('El Chromecast no pudo reproducir este video.'); return Promise.resolve(); }
+    if (!mode) { var diag = now.diag; stopNow(); castError(now.it, diag); return Promise.resolve(); }
+    now.att = { mode: mode };
+    now.diag.push(now.att);
     now.mode = mode; now.base = null; now.started = false; now.loaded = false;
     now.session = Math.random().toString(36).slice(2);
     var it = now.it, ready, mi;
@@ -459,7 +481,7 @@
       var p = transcodeParams(it, now.offset, now.session, mode);
       // the server refuses a stream start whose session has no decision yet: ask for it first
       ready = fetch(url('/video/:/transcode/universal/decision', p), { headers: { Accept: 'application/json' } }).then(function (r) {
-        if (!r.ok) throw new Error('el servidor no pudo preparar el video (' + r.status + ')');
+        if (!r.ok) { now.att.why = 'el servidor no pudo prepararlo (HTTP ' + r.status + ')'; throw new Error(now.att.why); }
         mi = new chrome.cast.media.MediaInfo(url('/video/:/transcode/universal/start.m3u8', p), 'application/x-mpegURL');
         mi.hlsSegmentFormat = chrome.cast.media.HlsSegmentFormat.TS;
         mi.hlsVideoSegmentFormat = chrome.cast.media.HlsVideoSegmentFormat.MPEG2_TS;
@@ -474,12 +496,56 @@
       req.autoplay = true;
       if (mode === 'direct') req.currentTime = now.offset / 1000;
       // a stream the Chromecast accepts but never starts (unsupported profile) also moves on
-      now.watchdog = setTimeout(function () { if (NOW === now && !now.started) castNext(session); }, 25000);
-      return session.loadMedia(req).then(function () { now.loaded = true; }, function () { if (NOW === now) return castNext(session); });
+      now.watchdog = setTimeout(function () {
+        if (NOW === now && !now.started) { if (!now.att.why) now.att.why = 'lo aceptó pero no arrancó en 25 s'; castNext(session); }
+      }, 25000);
+      return session.loadMedia(req).then(function () { now.loaded = true; }, function (e) {
+        if (NOW !== now) return;
+        if (!now.att.why) now.att.why = 'lo rechazó al cargarlo (' + (e && (e.code || e) || '?') + ')';
+        return castNext(session);
+      });
     }).catch(function (e) {
       if (NOW !== now) return;
+      if (!now.att.why) now.att.why = (e && e.message) || String(e);
       return castNext(session);
     });
+  }
+
+  // The receiver's own reasons (LOAD_FAILED, ERROR with detailedErrorCode) only travel on the raw media channel.
+  // Codes: https://developers.google.com/cast/docs/reference/web_receiver/cast.framework.events#.DetailedErrorCode
+  function listenMedia(session) {
+    var cs = CAST.ctx.getCurrentSession();
+    if (!cs || cs === CAST.listened) return;
+    CAST.listened = cs;
+    try {
+      cs.addMessageListener('urn:x-cast:com.google.cast.media', function (ns, raw) {
+        var m; try { m = JSON.parse(raw); } catch (e) { return; }
+        var att = NOW && NOW.att;
+        if (!att) return;
+        var bits = [];
+        if (/^(LOAD_FAILED|LOAD_CANCELLED|ERROR|INVALID_REQUEST)$/.test(m.type)) bits.push(m.type);
+        (m.status || []).forEach(function (st) { if (st.idleReason === 'ERROR') bits.push('IDLE/ERROR'); });
+        if (m.detailedErrorCode) bits.push('código ' + m.detailedErrorCode);
+        if (m.reason) bits.push(m.reason);
+        if (bits.length) att.recv = (att.recv ? att.recv + ', ' : '') + bits.join(' ');
+      });
+    } catch (e) {}
+  }
+  var MODE_NAME = { direct: 'Archivo directo', copy: 'Copiar el video (HEVC)', convert: 'Convertir a H.264' };
+  function castError(it, diag) {
+    var old = $('cast-err'); if (old) old.remove();
+    var box = el('div'); box.id = 'cast-err';
+    var m = (it.Media || [])[0] || {};
+    box.appendChild(el('h3', null, 'El Chromecast no pudo reproducir este video'));
+    box.appendChild(el('div', 'meta', [m.container, m.videoCodec, m.videoProfile, m.audioCodec && m.audioCodec + ' ' + (m.audioChannels || '') + 'ch',
+      m.width && m.width + 'x' + m.height].filter(Boolean).join(' · ')));
+    diag.forEach(function (a, i) {
+      box.appendChild(el('div', 'ce-line', (i + 1) + '. ' + (MODE_NAME[a.mode] || a.mode) + ': ' + (a.why || 'falló') + (a.recv ? ' [' + a.recv + ']' : '')));
+    });
+    var ok = el('button', 'btn primary', 'Cerrar');
+    ok.onclick = function () { box.remove(); };
+    box.appendChild(ok);
+    document.body.appendChild(box);
   }
 
   // HLS from the transcoder may restart its clock at 0 instead of keeping the file's timestamps
@@ -520,6 +586,7 @@
         // the Chromecast took the stream but gave up before playing it: try the next mode
         // (loaded: the IDLE that ends whatever was playing before the load doesn't count)
         var mode = NOW.mode; NOW.mode = null;
+        if (NOW.att && !NOW.att.why) NOW.att.why = 'lo empezó a cargar y se rindió';
         if (mode) castNext(CAST.ctx.getCurrentSession());
         return;
       }
@@ -535,7 +602,7 @@
 
   function showRemote() {
     var it = NOW.it;
-    $('remote').classList.remove('hidden');
+    $('remote').classList.remove('hidden', 'tv');
     $('r-title').textContent = it.type === 'episode' ? it.grandparentTitle + ' · T' + it.parentIndex + 'E' + it.index : it.title;
     var poster = it.type === 'episode' ? (it.grandparentThumb || it.thumb) : it.thumb;
     $('r-art').style.backgroundImage = poster ? 'url("' + img(poster, 80, 120) + '")' : '';
@@ -555,16 +622,31 @@
     p.currentTime = Math.max(0, p.currentTime + sec);
     CAST.ctl.seek();
   }
-  $('r-play').onclick = function () { if (CAST.ctl) CAST.ctl.playOrPause(); };
-  $('r-back10').onclick = function () { seekBy(-10); };
-  $('r-fwd30').onclick = function () { seekBy(30); };
-  $('r-stop').onclick = function () { if (CAST.ctl) CAST.ctl.stop(); stopNow(); };
+  // the bar drives the TV when it shows the TV's playback (tvMode), the Chromecast otherwise
+  $('r-play').onclick = function () {
+    if (tvMode()) { var st = TVC.st; tvCmd({ c: st.paused ? 'resume' : 'pause' }); st.paused = st.paused ? 0 : 1; tvBar(); return; }
+    if (CAST.ctl) CAST.ctl.playOrPause();
+  };
+  $('r-back10').onclick = function () { if (tvMode()) return tvCmd({ c: 'seekBy', s: -10 }); seekBy(-10); };
+  $('r-fwd30').onclick = function () { if (tvMode()) return tvCmd({ c: 'seekBy', s: 30 }); seekBy(30); };
+  $('r-prev').onclick = function () { if (tvMode()) tvCmd({ c: 'prev' }); };
+  $('r-next').onclick = function () { if (tvMode()) tvCmd({ c: 'next' }); };
+  $('r-stop').onclick = function () {
+    if (tvMode()) { tvCmd({ c: 'stop' }); TVC.st.a = 0; tvBar(); return; }
+    if (CAST.ctl) CAST.ctl.stop(); stopNow();
+  };
   $('r-seek').oninput = function () {
     seeking = true;
-    var d = NOW ? (NOW.it.duration || 0) : CAST.player.duration * 1000;
+    var d = tvMode() ? (TVC.st.dur || 0) : NOW ? (NOW.it.duration || 0) : CAST.player.duration * 1000;
     $('r-time').textContent = fmt($('r-seek').value / 1000 * d) + ' / ' + fmt(d);
   };
   $('r-seek').onchange = function () {
+    if (tvMode()) {
+      seeking = false;
+      var ms = Math.round($('r-seek').value / 1000 * (TVC.st.dur || 0));
+      tvCmd({ c: 'seek', ms: ms }); TVC.st.pos = ms; TVC.stAt = Date.now(); tvBar();
+      return;
+    }
     seeking = false;
     var p = CAST.player, d = NOW ? (NOW.it.duration || 0) : p.duration * 1000;
     if (!p || !p.isMediaLoaded || !d) return;
@@ -573,6 +655,139 @@
     CAST.ctl.seek();
   };
   window.addEventListener('pagehide', function () { if (NOW) report(CAST.player && CAST.player.isPaused ? 'paused' : 'playing'); });
+
+  // ---------- control a TV running Plex Sleek ----------
+  // Pairing: on the TV, Ajustes -> Control desde el celular shows a QR code that opens this page with
+  // #pair=<room>.<key>.<name>. Both sides talk through a relay (Cloudflare Worker) with every message encrypted with
+  // that key (AES-GCM): the relay can't read them, and no Plex token travels. The TV plays from its own server.
+  var RELAY = CFG.relay || 'wss://plex-sleek-relay.RELAY_SUBDOMAIN.workers.dev';
+  var TVS = [];
+  try { TVS = JSON.parse(localStorage.getItem('ps.tvs') || '[]'); } catch (e) { TVS = []; }
+  var TVC = null; // the TV whose playback the bottom bar shows
+  function saveTvs() {
+    localStorage.setItem('ps.tvs', JSON.stringify(TVS.map(function (t) { return { room: t.room, key: t.key, name: t.name }; })));
+  }
+  function takePair() {
+    var m = /^#pair=([0-9a-f]{32})\.([A-Za-z0-9_-]{22})\.?(.*)$/.exec(location.hash);
+    if (!m) return false;
+    history.replaceState(null, '', location.pathname);
+    var name = '';
+    try { name = decodeURIComponent(m[3]); } catch (e) { name = ''; }
+    name = name || 'Tele';
+    // a TV with the same name got a new code: the old one no longer works
+    TVS.filter(function (t) { return t.room === m[1] || t.name === name; }).forEach(tvForget);
+    var tv = { room: m[1], key: m[2], name: name };
+    TVS.push(tv); saveTvs(); tvConnect(tv);
+    toast('Listo: ya podés manejar la tele ' + name + ' desde acá.');
+    return true;
+  }
+  function tvForget(t) {
+    t.gone = true; clearTimeout(t.timer);
+    if (t.ws) { var ws = t.ws; t.ws = null; try { ws.close(); } catch (e) {} }
+    TVS = TVS.filter(function (x) { return x !== t; }); saveTvs();
+    if (TVC === t) { TVC = null; tvBar(); }
+  }
+  function tvKey(t) {
+    if (!t.k) t.k = crypto.subtle.importKey('raw', unb64u(t.key), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    return t.k;
+  }
+  function tvConnect(t) {
+    if (t.ws || t.gone || document.hidden || RELAY.indexOf('RELAY_SUBDOMAIN') >= 0 || !window.crypto || !crypto.subtle) return;
+    clearTimeout(t.timer);
+    var ws;
+    try { ws = new WebSocket(RELAY + '/ws?room=' + t.room + '&role=phone'); } catch (e) { return; }
+    t.ws = ws;
+    ws.onopen = function () { t.retry = 0; tvSend(t, { c: 'hello' }); };
+    ws.onclose = function () {
+      if (t.ws !== ws) return;
+      t.ws = null; t.online = false; tvChanged(t);
+      t.timer = setTimeout(function () { tvConnect(t); }, Math.min(30000, 1000 * Math.pow(2, t.retry = (t.retry || 0) + 1)));
+    };
+    ws.onmessage = function (ev) {
+      var env;
+      try { env = JSON.parse(ev.data); } catch (e) { return; }
+      if (env.p) { t.online = env.p.tv > 0; tvChanged(t); return; }
+      if (!env.iv || !env.d) return;
+      tvKey(t).then(function (k) {
+        return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(env.iv) }, k, unb64u(env.d));
+      }).then(function (plain) {
+        var st = JSON.parse(new TextDecoder().decode(plain));
+        if (st && st.tv !== undefined) { t.st = st; t.stAt = Date.now(); tvChanged(t); }
+      }).catch(function () {}); // an old code or a damaged frame
+    };
+  }
+  function tvSend(t, obj) {
+    var ws = t.ws;
+    if (!ws || ws.readyState !== 1) return false;
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    tvKey(t).then(function (k) {
+      return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, k, new TextEncoder().encode(JSON.stringify(obj)));
+    }).then(function (c) {
+      if (ws.readyState === 1) ws.send(JSON.stringify({ iv: b64u(iv), d: b64u(new Uint8Array(c)) }));
+    }).catch(function () {});
+    return true;
+  }
+  function tvCmd(m) { if (TVC) tvSend(TVC, m); }
+  function tvPlaying(t) { return t && t.online && t.st && t.st.a; }
+  // the Chromecast keeps the bar while it is playing something from here
+  function tvMode() { return !NOW && tvPlaying(TVC); }
+  function tvChanged(t) {
+    if (!tvPlaying(TVC)) TVC = TVS.filter(tvPlaying)[0] || (TVC && TVC.online ? TVC : null);
+    tvBar();
+    Array.prototype.forEach.call(document.querySelectorAll('[data-tv="' + t.room + '"]'), function (b) { tvBtnLabel(b, t); });
+  }
+  function tvPos(st, at) { return Math.min(st.dur || Infinity, (st.pos || 0) + (st.paused || st.ended ? 0 : (Date.now() - at) * (st.speed || 1))); }
+  function tvBar() {
+    var r = $('remote');
+    if (NOW) return;
+    if (!tvMode()) { if (r.classList.contains('tv')) { r.classList.remove('tv'); r.classList.add('hidden'); } return; }
+    var st = TVC.st, d = st.dur || 0, pos = tvPos(st, TVC.stAt);
+    r.classList.add('tv'); r.classList.remove('hidden');
+    $('r-title').textContent = (st.title || '') + (st.sub ? ' · ' + st.sub : '');
+    $('r-play').innerHTML = st.paused ? '&#9654;' : '&#10074;&#10074;';
+    $('r-play').setAttribute('aria-label', st.paused ? 'Reproducir' : 'Pausa');
+    $('r-prev').disabled = !st.prev; $('r-next').disabled = !st.next;
+    if (!seeking && d) $('r-seek').value = Math.round(pos / d * 1000);
+    if (!seeking) $('r-time').textContent = (d ? fmt(pos) + ' / ' + fmt(d) + ' · ' : '') + 'en ' + TVC.name;
+  }
+  setInterval(function () { if (tvMode() && !document.hidden) tvBar(); }, 1000);
+  // a phone in the pocket doesn't keep the TV sending its state: close while hidden, reconnect when back
+  document.addEventListener('visibilitychange', function () {
+    TVS.forEach(function (t) {
+      if (document.hidden) { clearTimeout(t.timer); if (t.ws) { var ws = t.ws; t.ws = null; t.online = false; try { ws.close(); } catch (e) {} } }
+      else tvConnect(t);
+    });
+  });
+  function tvBtnLabel(b, t) {
+    b.textContent = 'Ver en ' + t.name + (t.online ? '' : ' (app cerrada)');
+    b.classList.toggle('off', !t.online);
+  }
+  // "Ver en LG": the TV resumes where it was left, the same as choosing it on the TV
+  function tvButtons(it, acts) {
+    TVS.forEach(function (t) {
+      var b = el('button', 'btn');
+      b.setAttribute('data-tv', t.room);
+      tvBtnLabel(b, t);
+      b.onclick = function () {
+        if (!t.online) { toast('Abrí Plex Sleek en la tele ' + t.name + ' y probá de nuevo.'); return; }
+        tvSend(t, { c: 'play', rk: it.ratingKey, srv: SRV.id });
+        TVC = t; toast('Abriendo en ' + t.name + '…');
+      };
+      acts.appendChild(b);
+    });
+  }
+  function b64u(bytes) {
+    var s = '';
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function unb64u(str) {
+    var s = atob(str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4)), out = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+  takePair();
+  TVS.forEach(tvConnect);
 
   // ---------- start ----------
   function boot() {
