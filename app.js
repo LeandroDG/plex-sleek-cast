@@ -268,6 +268,9 @@
       play.onclick = function () { castItem(it, 0); };
       acts.appendChild(play);
     }
+    var here = el('button', 'btn', 'Ver en el celular');
+    here.onclick = function () { playHere(it, it.viewOffset || 0); };
+    acts.appendChild(here);
     tvButtons(it, acts);
     if (it.type === 'episode') {
       var toShow = el('button', 'btn', 'Ver la serie');
@@ -532,11 +535,11 @@
     } catch (e) {}
   }
   var MODE_NAME = { direct: 'Archivo directo', copy: 'Copiar el video (HEVC)', convert: 'Convertir a H.264' };
-  function castError(it, diag) {
+  function castError(it, diag, title) {
     var old = $('cast-err'); if (old) old.remove();
     var box = el('div'); box.id = 'cast-err';
     var m = (it.Media || [])[0] || {};
-    box.appendChild(el('h3', null, 'El Chromecast no pudo reproducir este video'));
+    box.appendChild(el('h3', null, title || 'El Chromecast no pudo reproducir este video'));
     box.appendChild(el('div', 'meta', [m.container, m.videoCodec, m.videoProfile, m.audioCodec && m.audioCodec + ' ' + (m.audioChannels || '') + 'ch',
       m.width && m.width + 'x' + m.height].filter(Boolean).join(' · ')));
     diag.forEach(function (a, i) {
@@ -655,6 +658,116 @@
     CAST.ctl.seek();
   };
   window.addEventListener('pagehide', function () { if (NOW) report(CAST.player && CAST.player.isPaused ? 'paused' : 'playing'); });
+
+  // ---------- play on the phone ----------
+  // The file itself when the browser plays it (MP4 with H.264), otherwise the server's conversion to H.264 over HLS
+  // (Chrome on Android plays HLS natively; elsewhere hls.js is loaded for it). Progress is reported to Plex like
+  // any player, so "Seguir viendo" and watched marks stay right.
+  var HERE = null;
+  function hereModes(it) {
+    var m = (it.Media || [])[0] || {}, v = document.createElement('video');
+    var ok = /^(mp4|m4v|mov)$/.test(m.container || '') && /^h264$/.test(m.videoCodec || '') && /^(aac|mp3)$/.test(m.audioCodec || '') &&
+      v.canPlayType('video/mp4; codecs="avc1.640028"');
+    return ok ? ['direct', 'convert'] : ['convert'];
+  }
+  function needHlsJs() {
+    if (document.createElement('video').canPlayType('application/vnd.apple.mpegurl')) return Promise.resolve(null);
+    if (window.Hls) return Promise.resolve(window.Hls);
+    return new Promise(function (res, rej) {
+      var sc = document.createElement('script');
+      sc.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
+      sc.onload = function () { res(window.Hls); }; sc.onerror = function () { rej(new Error('no se pudo cargar el reproductor HLS')); };
+      document.head.appendChild(sc);
+    });
+  }
+  function playHere(it, offset) {
+    closeHere();
+    var box = el('div'); box.id = 'here';
+    var bar = el('div', 'h-bar'), x = el('button', 'icon', '\u2715');
+    x.setAttribute('aria-label', 'Cerrar');
+    bar.appendChild(el('div', 'h-title', it.type === 'episode' ? it.grandparentTitle + ' · T' + it.parentIndex + 'E' + it.index + ' · ' + it.title : it.title));
+    bar.appendChild(x);
+    var v = document.createElement('video');
+    v.controls = true; v.autoplay = true; v.setAttribute('playsinline', '');
+    box.appendChild(bar); box.appendChild(v);
+    document.body.appendChild(box);
+    HERE = { it: it, v: v, box: box, offset: offset, modes: hereModes(it), diag: [], base: 0, session: null, hls: null, lastReport: 0 };
+    x.onclick = function () { history.back(); };
+    history.pushState({ here: 1 }, '');
+    hereNext();
+  }
+  function hereNext() {
+    var h = HERE;
+    if (!h) return;
+    if (h.hls) { h.hls.destroy(); h.hls = null; }
+    if (h.session) fire('/video/:/transcode/universal/stop', { session: h.session });
+    var mode = h.modes.shift(), v = h.v;
+    if (!mode) { var it = h.it, diag = h.diag; history.back(); castError(it, diag, 'No se pudo reproducir en el celular'); return; }
+    var att = { mode: mode }; h.diag.push(att); h.att = att;
+    h.session = Math.random().toString(36).slice(2);
+    v.onerror = function () {
+      if (HERE !== h) return;
+      var e = v.error || {};
+      att.why = ['', 'cancelado', 'error de red', 'no lo pudo decodificar', 'formato no soportado'][e.code || 0] || 'error';
+      if (e.message) att.why += ' (' + e.message + ')';
+      hereNext();
+    };
+    if (mode === 'direct') {
+      var part = (((h.it.Media || [])[0] || {}).Part || [])[0] || {};
+      h.base = 0;
+      v.src = url(part.key);
+      v.addEventListener('loadedmetadata', function once() { v.removeEventListener('loadedmetadata', once); if (h.offset) v.currentTime = h.offset / 1000; });
+      return;
+    }
+    var p = transcodeParams(h.it, h.offset, h.session, 'convert');
+    p.maxVideoBitrate = 8000; // a phone screen, maybe on mobile data
+    h.base = null;
+    fetch(url('/video/:/transcode/universal/decision', p), { headers: { Accept: 'application/json' } }).then(function (r) {
+      if (!r.ok) { att.why = 'el servidor no pudo prepararlo (HTTP ' + r.status + ')'; throw new Error(att.why); }
+      return needHlsJs();
+    }).then(function (Hls) {
+      if (HERE !== h) return;
+      var src = url('/video/:/transcode/universal/start.m3u8', p);
+      if (!Hls) { v.src = src; return; }
+      h.hls = new Hls();
+      h.hls.on(Hls.Events.ERROR, function (ev, d) {
+        if (!d.fatal || HERE !== h) return;
+        att.why = 'HLS: ' + d.type + ' / ' + d.details; hereNext();
+      });
+      h.hls.loadSource(src); h.hls.attachMedia(v);
+    }).catch(function (e) { if (HERE !== h) return; if (!att.why) att.why = e.message; hereNext(); });
+  }
+  // the transcoder's HLS may restart its clock at 0 instead of the file's timestamps
+  function herePos() {
+    var h = HERE, t = h.v.currentTime * 1000;
+    if (h.base === null && t > 0) h.base = (h.offset && t < h.offset - 5000) ? h.offset : 0;
+    return t + (h.base || 0);
+  }
+  function hereReport(state) {
+    var h = HERE;
+    if (!h) return;
+    h.lastReport = Date.now();
+    var d = h.it.duration || 0;
+    fire('/:/timeline', { ratingKey: h.it.ratingKey, key: '/library/metadata/' + h.it.ratingKey, state: state,
+      time: Math.floor(h.v.ended ? d : herePos()), duration: d, 'X-Plex-Session-Identifier': h.session });
+  }
+  setInterval(function () {
+    if (HERE && HERE.v.currentTime > 0 && Date.now() - HERE.lastReport > 10000) hereReport(HERE.v.paused ? 'paused' : 'playing');
+  }, 2000);
+  function closeHere() {
+    var h = HERE;
+    if (!h) return;
+    if (h.v.currentTime > 0) hereReport('stopped');
+    HERE = null;
+    if (h.hls) h.hls.destroy();
+    h.v.pause(); h.v.removeAttribute('src'); h.v.load();
+    if (h.session) fire('/video/:/transcode/universal/stop', { session: h.session });
+    if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+    h.box.remove();
+  }
+  // Android's back button closes the player
+  window.addEventListener('popstate', function () { if (HERE) closeHere(); });
+  window.addEventListener('pagehide', function () { if (HERE && HERE.v.currentTime > 0) hereReport('paused'); });
 
   // ---------- control a TV running Plex Sleek ----------
   // Pairing: on the TV, Ajustes -> Control desde el celular shows a QR code that opens this page with
