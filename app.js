@@ -452,6 +452,7 @@
   var route = { seq: 0, onScroll: null };
   function go(hash) { location.hash = hash; }
   function render() {
+    setTimeout(lobbyTick, 0);
     route.seq++; route.onScroll = null;
     checkFx();
     var h = location.hash.replace(/^#\/?/, '').split('/');
@@ -1251,12 +1252,16 @@
     var scanned = PAIR_SCANNED; PAIR_SCANNED = false;
     if (!scanned && !confirm('¿Vincular la tele "' + name + '" a este celular?' +
       (TVS.some(function (t) { return t.name === name; }) ? ' Reemplaza a la que ya tenías con ese nombre.' : ''))) return true;
+    addTv(m[1], m[2], name);
+    return true;
+  }
+  function addTv(room, key, name) {
     // a TV with the same name got a new code: the old one no longer works
-    TVS.filter(function (t) { return t.room === m[1] || t.name === name; }).forEach(tvForget);
-    var tv = { room: m[1], key: m[2], name: name };
+    TVS.filter(function (t) { return t.room === room || t.name === name; }).forEach(tvForget);
+    var tv = { room: room, key: key, name: name };
     TVS.push(tv); saveTvs(); tvConnect(tv);
     toast('Listo: ya podés manejar la tele ' + name + ' desde acá.');
-    return true;
+    return tv;
   }
   function tvForget(t) {
     t.gone = true; clearTimeout(t.timer);
@@ -1335,6 +1340,76 @@
       else tvConnect(t);
     });
   });
+
+  // ---------- new TVs at home: linked with one tap, no QR (see link.js) ----------
+  // While the page is open it waits in the relay lobby of the house (same Plex server and same public IP); a TV with
+  // Plex Sleek open that this phone doesn't have shows up as a notice.
+  var LOB = { ws: null, srv: '', me: '', shown: null };
+  function lobbyIgnored() { try { return JSON.parse(localStorage.getItem('ps.tvIgnore') || '[]'); } catch (e) { return []; } }
+  function lobbyTick() {
+    if (!window.Link || !Link.ok || RELAY.indexOf('RELAY_SUBDOMAIN') >= 0) return;
+    var want = SRV && !document.hidden ? SRV.id : '';
+    if (LOB.ws && LOB.srv !== want) lobbyClose();
+    if (LOB.ws || !want) return;
+    var ws = LOB.ws = { readyState: 0 };
+    LOB.srv = want; LOB.me = Link.id();
+    Link.serverKey(want).then(function (k) {
+      if (LOB.ws !== ws) return;
+      var real = LOB.ws = new WebSocket(RELAY + '/lobby?k=' + k);
+      real.onopen = function () { real.send(JSON.stringify({ t: 'hi' })); };
+      real.onclose = function () { if (LOB.ws === real) LOB.ws = null; };
+      real.onerror = function () {};
+      real.onmessage = function (ev) { var m; try { m = JSON.parse(ev.data); } catch (e) { return; } lobbyOn(m); };
+    }).catch(function () { if (LOB.ws === ws) LOB.ws = null; });
+  }
+  function lobbyClose() { var ws = LOB.ws; LOB.ws = null; if (ws && ws.close) try { ws.close(); } catch (e) {} }
+  function lobbySend(m) { if (LOB.ws && LOB.ws.readyState === 1) LOB.ws.send(JSON.stringify(m)); }
+  function lobbyOn(m) {
+    if (m.t === 'tv' && m.id && m.pub && m.tag) {
+      if (lobbyIgnored().indexOf(m.tag) >= 0) return;
+      Promise.all(TVS.map(function (t) { return t.tag || Link.roomTag(t.room).then(function (g) { t.tag = g; return g; }); })).then(function (tags) {
+        var known = TVS[tags.indexOf(m.tag)];
+        // one this phone has: keep its name in step with the TV's
+        if (known) { var nm = String(m.name || '').slice(0, 40); if (nm && known.name !== nm) { known.name = nm; saveTvs(); } return; }
+        if (!$('newtv')) newTvNotice(m);
+      });
+    } else if (m.t === 'pair' && m.to === LOB.me && LOB.claim) {
+      var c = LOB.claim; LOB.claim = null; clearTimeout(c.timer);
+      Link.derive(c.kp, c.tv.pub).then(function (keys) { return Link.open(keys, m.iv, m.d); }).then(function (p) {
+        if (!p || !/^[0-9a-f]{32}$/.test(p.room) || !/^[A-Za-z0-9_-]{22}$/.test(p.key)) throw new Error('respuesta rara');
+        addTv(p.room, p.key, String(p.name || c.tv.name || 'Tele').slice(0, 40));
+        var b = $('newtv'); if (b) b.remove();
+      }).catch(function (e) { toast('No se pudo vincular: ' + e.message); });
+    }
+  }
+  function newTvNotice(tv) {
+    var name = String(tv.name || 'Tele').slice(0, 40);
+    var box = el('div'); box.id = 'newtv';
+    var txt = el('div', 'nt-t'); txt.appendChild(el('b', null, name)); txt.appendChild(el('span', null, 'Tele nueva en tu casa con Plex Sleek'));
+    var go = el('button', 'btn primary', 'Vincular'), x = el('button', 'icon pop-x', '✕');
+    x.setAttribute('aria-label', 'Ahora no');
+    box.appendChild(x); box.appendChild(txt); box.appendChild(go);
+    document.body.appendChild(box);
+    x.onclick = function () {
+      var ign = lobbyIgnored(); ign.push(tv.tag); localStorage.setItem('ps.tvIgnore', JSON.stringify(ign.slice(-20)));
+      box.remove();
+    };
+    go.onclick = function () {
+      go.disabled = true; go.textContent = 'Vinculando…';
+      Link.keypair().then(function (kp) {
+        return Link.pub(kp).then(function (pub) {
+          LOB.claim = { kp: kp, tv: tv, timer: setTimeout(function () {
+            if (!LOB.claim || LOB.claim.tv !== tv) return;
+            LOB.claim = null; go.disabled = false; go.textContent = 'Vincular';
+            toast('La tele no respondió: fijate que Plex Sleek siga abierto.');
+          }, 10000) };
+          lobbySend({ t: 'claim', to: tv.id, from: LOB.me, pub: pub });
+        });
+      }).catch(function (e) { go.disabled = false; go.textContent = 'Vincular'; toast('No se pudo vincular: ' + e.message); });
+    };
+  }
+  setInterval(lobbyTick, 5000);
+  document.addEventListener('visibilitychange', lobbyTick);
 
   // Enviar a...: the TVs paired with this phone (whether their Plex Sleek app is open right now) and Chromecast, which
   // opens Chrome's own device list (a web page can't list Cast devices itself)
