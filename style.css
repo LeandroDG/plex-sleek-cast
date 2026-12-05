@@ -116,3 +116,36 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 .send-opt .so-s { color: var(--dim); font-size: 13px; margin-top: 2px; }
 #sheet .meta { color: var(--dim); font-size: 13px; margin-bottom: 10px; }
 #sheet .subs input { width: 20px; height: 20px; accent-color: var(--acc); }
+/* full-screen control of what is playing on a TV or a Chromecast */
+#ctl { position: fixed; inset: 0; z-index: 7; background: #0b0b0d; overflow: auto; padding: 0 18px 30px; padding-top: env(safe-area-inset-top); }
+#ctl .c-top { display: flex; align-items: center; gap: 8px; height: 54px; }
+#ctl .c-x { font-size: 28px; width: 44px; height: 44px; }
+#ctl .c-where { color: var(--dim); font-size: 14px; }
+#ctl .c-art { width: 180px; height: 270px; margin: 6px auto 14px; border-radius: 8px; background: var(--card) center/cover; }
+#ctl .c-title { text-align: center; font-size: 20px; font-weight: 700; }
+#ctl .c-sub { text-align: center; color: var(--dim); font-size: 14px; margin: 4px 0 12px; }
+#ctl .c-seek { width: 100%; accent-color: var(--acc); }
+#ctl .c-time { text-align: center; color: var(--dim); font-size: 13px; }
+#ctl .c-btns { display: flex; justify-content: center; align-items: center; gap: 6px; margin: 12px 0 18px; }
+#ctl .c-btns .icon { width: 46px; height: 46px; font-size: 22px; }
+#ctl .c-btns .icon:disabled { opacity: .3; }
+#ctl .c-btns .big { width: 60px; height: 60px; background: var(--fg); color: #111; border-radius: 50%; }
+#ctl h4 { margin: 18px 0 8px; font-size: 14px; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; }
+#ctl .c-opt { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #1d1d22; }
+#ctl .co-l { flex: 1; font-size: 15px; }
+#ctl .co-v { min-width: 110px; text-align: center; font-size: 14px; color: var(--acc); }
+#ctl .c-opt select { max-width: 60%; padding: 8px; border-radius: 6px; background: var(--card); color: var(--fg); border: 0; font: inherit; font-size: 14px; }
+#ctl .c-opt .icon { width: 36px; height: 36px; }
+#ctl .c-how .sh-line { font-size: 14px; margin: 4px 0; }
+#r-art, #r-info { cursor: pointer; }
+#scan { position: fixed; inset: 0; z-index: 11; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; }
+#scan video { width: 100%; max-height: 70vh; object-fit: cover; border-radius: 10px; }
+#scan .sc-hint { text-align: center; color: #ddd; font-size: 15px; }
+
+/* popups: dimmed page behind, X in the corner, a tap outside closes */
+.pop-bg { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, .5); }
+#sheet, #cast-err { padding-top: 16px; }
+#sheet h3, #cast-err h3 { margin-right: 40px; }
+.pop-x { position: absolute; top: 8px; right: 8px; width: 40px; height: 40px; font-size: 18px; color: var(--dim); }
+#scan .pop-x { top: 12px; right: 12px; color: #fff; }
+.link-btn { display: block; margin: 4px auto 0; padding: 10px; color: var(--dim); font-size: 14px; background: none; }
