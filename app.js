@@ -335,6 +335,7 @@
   }
 
   function detail(it) {
+    CUR_ITEM = it; // what the cast button in the header sends
     setTitle(it.type === 'episode' ? it.grandparentTitle : it.title, true);
     var hero = el('div', 'hero');
     var art = it.type === 'episode' ? (it.thumb || it.grandparentArt) : it.art;
@@ -366,9 +367,6 @@
       fromStart.onclick = function () { playHere(it, 0); };
       acts.appendChild(fromStart);
     }
-    var send = el('button', 'btn', 'Enviar a…');
-    send.onclick = function () { sendPicker(it); };
-    acts.appendChild(send);
     if (it.type === 'episode') {
       var toShow = el('button', 'btn', 'Ver la serie');
       toShow.onclick = function () { go('#/item/' + it.grandparentRatingKey); };
@@ -451,7 +449,9 @@
   // ---------- router ----------
   var route = { seq: 0, onScroll: null };
   function go(hash) { location.hash = hash; }
+  var CUR_ITEM = null;
   function render() {
+    CUR_ITEM = null;
     setTimeout(function () { lobbyTick(); signinTick(); }, 0);
     route.seq++; route.onScroll = null;
     checkFx();
@@ -525,7 +525,7 @@
   var NOW = null; // { it, session, offset, base, timer }
 
   window.__onGCastApiAvailable = function (ok) {
-    if (!ok) { $('cast-btn').classList.add('hidden'); return; }
+    if (!ok) return;
     CAST.ctx = cast.framework.CastContext.getInstance();
     CAST.ctx.setOptions({ receiverApplicationId: chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
       autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED });
@@ -1468,10 +1468,16 @@
 
   // Enviar a...: the TVs paired with this phone (whether their Plex Sleek app is open right now) and Chromecast, which
   // opens Chrome's own device list (a web page can't list Cast devices itself)
+  // The cast button (header): on an item, where to play it; elsewhere, the TVs and the Chromecast themselves
+  $('cast-btn').onclick = function () { sendPicker(CUR_ITEM); };
+  setInterval(function () {
+    var cs = CAST.ctx && CAST.ctx.getCurrentSession();
+    $('cast-btn').classList.toggle('on', !!(NOW || cs || tvMode()));
+  }, 1500);
   function sendPicker(it) {
-    var pop = popup('sheet', 'Enviar a…'), box = pop.box;
+    var pop = popup('sheet', it ? 'Ver en…' : 'Teles y Chromecast'), box = pop.box;
     var fromStart = null;
-    if (it.viewOffset) {
+    if (it && it.viewOffset) {
       var lab = el('label', 'subs'); fromStart = el('input'); fromStart.type = 'checkbox';
       lab.appendChild(fromStart); lab.appendChild(el('span', null, 'Desde el principio (si no, sigue desde ' + fmt(it.viewOffset) + ')'));
       box.appendChild(lab);
@@ -1490,6 +1496,11 @@
       option(t.name, (t.model ? t.model + '\n' : '') + (t.online ? (tvPlaying(t) ? 'Plex Sleek abierto · reproduciendo ' + (t.st.title || '') : 'Plex Sleek abierto') : 'App cerrada: abrila en la tele'),
         t.online, function () {
           if (!t.online) { toast('Abrí Plex Sleek en la tele ' + t.name + ' y probá de nuevo.'); return; }
+          if (!it) {
+            if (tvPlaying(t)) { TVC = t; close(); openCtl(); }
+            else toast(t.name + ' está lista: elegí qué ver y mandalo con este botón.');
+            return;
+          }
           if (!tvSend(t, { c: 'play', rk: it.ratingKey, srv: SRV.id, off: offset(), restart: !!(fromStart && fromStart.checked) })) {
             toast('No hay conexión con ' + t.name + ' ahora'); return;
           }
@@ -1497,8 +1508,14 @@
         });
     });
     var cs = CAST.ctx && CAST.ctx.getCurrentSession(), dev = cs && cs.getCastDevice && cs.getCastDevice();
-    option(dev ? 'Chromecast: ' + dev.friendlyName : 'Chromecast', dev ? 'Conectado' : CAST.ctx ? 'Elegís el dispositivo en la lista de Chrome' : 'Solo desde Chrome en Android',
-      !!CAST.ctx, function () { close(); castItem(it, offset()); });
+    option(dev ? 'Chromecast: ' + dev.friendlyName : 'Chromecast',
+      dev ? (it ? 'Conectado' : NOW ? 'Reproduciendo · tocá para controlarlo' : 'Conectado · tocá para desconectar') : CAST.ctx ? 'Elegís el dispositivo en la lista de Chrome' : 'Solo desde Chrome en Android',
+      !!CAST.ctx, function () {
+        close();
+        if (it) return castItem(it, offset());
+        if (dev) { if (NOW) openCtl(); else CAST.ctx.endCurrentSession(true); return; }
+        CAST.ctx.requestSession().catch(function () {});
+      });
     box.appendChild(list);
     // linking is the rare case: a quiet link under the list
     var add = el('button', 'link-btn', '+ Vincular una tele nueva');
