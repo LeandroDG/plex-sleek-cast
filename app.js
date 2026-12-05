@@ -422,6 +422,8 @@
       // direct play nor conversion" for any file.
       'X-Plex-Platform': 'Chrome',
       offset: Math.floor(offset / 1000), videoQuality: 100, maxVideoBitrate: 20000, subtitles: 'none', copyts: 1 };
+    // the web profile converts audio to MP3, which the Chromecast's HLS player doesn't take inside TS: AAC instead
+    if (mode === 'convert') p['X-Plex-Client-Profile-Extra'] = 'add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264&audioCodec=aac&replace=true)';
     if (mode === 'copy') {
       // the TV-style profile that also lets HEVC up to 10-bit into the stream (same as the LG and Samsung builds)
       p['X-Plex-Platform'] = 'Samsung Tizen';
@@ -589,7 +591,10 @@
         // the Chromecast took the stream but gave up before playing it: try the next mode
         // (loaded: the IDLE that ends whatever was playing before the load doesn't count)
         var mode = NOW.mode; NOW.mode = null;
-        if (NOW.att && !NOW.att.why) NOW.att.why = 'lo empezó a cargar y se rindió';
+        if (NOW.att && !NOW.att.why) {
+          var ms = null; try { ms = CAST.ctx.getCurrentSession().getMediaSession(); } catch (e2) {}
+          NOW.att.why = 'lo empezó a cargar y se rindió' + (ms && ms.idleReason ? ' (' + ms.idleReason + ')' : '');
+        }
         if (mode) castNext(CAST.ctx.getCurrentSession());
         return;
       }
