@@ -121,6 +121,39 @@
     return url('/photo/:/transcode', { url: path, width: w, height: h, minSize: 1, upscale: 1 });
   }
 
+  // ---------- subtitles ----------
+  // The subtitle chosen in Plex for the item (the same choice every Plex app sees) is burned into the converted video:
+  // the one way that works on every Chromecast and phone. Changing it here saves it in Plex too.
+  function subStreams(it) {
+    var part = (((it.Media || [])[0] || {}).Part || [])[0] || {};
+    return (part.Stream || []).filter(function (x) { return x.streamType === 3; });
+  }
+  function subChosen(it) { return subStreams(it).filter(function (x) { return x.selected; })[0] || null; }
+  function setSub(it, id) {
+    var part = (((it.Media || [])[0] || {}).Part || [])[0] || {};
+    subStreams(it).forEach(function (x) { x.selected = x.id === id; });
+    return fetch(url('/library/parts/' + part.id, { subtitleStreamID: id || 0, allParts: 1 }), { method: 'PUT' }).then(function (r) {
+      if (!r.ok) throw new Error('servidor ' + r.status);
+    });
+  }
+  function subPicker(it) {
+    var subs = subStreams(it);
+    if (!subs.length) return null;
+    var row = el('label', 'subs'), sel = el('select');
+    row.appendChild(el('span', null, 'Subtítulos'));
+    var none = el('option', null, 'Sin subtítulos'); none.value = '0'; sel.appendChild(none);
+    subs.forEach(function (x) {
+      var o = el('option', null, x.extendedDisplayTitle || x.displayTitle || x.language || x.codec);
+      o.value = String(x.id); if (x.selected) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.onchange = function () {
+      setSub(it, +sel.value).catch(function (e) { toast('No se pudo guardar el subtítulo: ' + e.message); });
+    };
+    row.appendChild(sel);
+    return row;
+  }
+
   // ---------- views ----------
   var view = $('view');
   function setTitle(t, canGoBack) {
@@ -278,6 +311,8 @@
       acts.appendChild(toShow);
     }
     d.appendChild(acts);
+    var sp = subPicker(it);
+    if (sp) d.appendChild(sp);
     d.appendChild(el('div', 'sum', it.summary || ''));
     view.appendChild(d);
   }
@@ -413,6 +448,7 @@
     if (copy && (hdr || big)) modes.push('copy');
     modes.push('convert');
     if (copy && !(hdr || big)) modes.push('copy');
+    if (subChosen(it)) modes = ['convert'].concat(modes.filter(function (x) { return x !== 'convert'; }));
     return modes;
   }
   function transcodeParams(it, offset, session, mode) {
@@ -421,7 +457,7 @@
       // The server's web profile copies H.264/AAC and converts the rest. Its "Chromecast" profile answers "neither
       // direct play nor conversion" for any file.
       'X-Plex-Platform': 'Chrome',
-      offset: Math.floor(offset / 1000), videoQuality: 100, maxVideoBitrate: 20000, subtitles: 'none', copyts: 1 };
+      offset: Math.floor(offset / 1000), videoQuality: 100, maxVideoBitrate: 20000, subtitles: subChosen(it) ? 'burn' : 'none', copyts: 1 };
     // the web profile converts audio to MP3, which the Chromecast's HLS player doesn't take inside TS: AAC instead
     if (mode === 'convert') p['X-Plex-Client-Profile-Extra'] = 'add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264&audioCodec=aac&replace=true)';
     if (mode === 'copy') {
@@ -673,7 +709,8 @@
     var m = (it.Media || [])[0] || {}, v = document.createElement('video');
     var ok = /^(mp4|m4v|mov)$/.test(m.container || '') && /^h264$/.test(m.videoCodec || '') && /^(aac|mp3)$/.test(m.audioCodec || '') &&
       v.canPlayType('video/mp4; codecs="avc1.640028"');
-    return ok ? ['direct', 'convert'] : ['convert'];
+    if (!ok) return ['convert'];
+    return subChosen(it) ? ['convert', 'direct'] : ['direct', 'convert'];
   }
   function needHlsJs() {
     if (document.createElement('video').canPlayType('application/vnd.apple.mpegurl')) return Promise.resolve(null);

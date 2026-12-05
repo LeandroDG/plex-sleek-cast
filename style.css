@@ -87,3 +87,5 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 #here .h-bar { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; padding-top: max(8px, env(safe-area-inset-top)); }
 #here .h-title { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #here video { flex: 1; width: 100%; min-height: 0; background: #000; }
+.subs { display: flex; align-items: center; gap: 10px; margin: 14px 0 4px; color: var(--dim); font-size: 14px; }
+.subs select { flex: 1; max-width: 280px; padding: 9px 10px; border-radius: 6px; background: var(--card); color: var(--fg); border: 0; font: inherit; }
