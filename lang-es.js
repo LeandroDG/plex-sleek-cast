@@ -318,6 +318,7 @@ I18N.es = {
   'login.requesting': 'Pidiendo código…',
   'login.goTo': 'Desde el celular o la compu entrá a',
   'login.enterCode': 'e ingresá este código (o escaneá el QR):',
+  'login.orPhone': 'O abrí Plex Sleek en el celular: te va a ofrecer iniciar sesión en esta tele.',
   'login.failed': 'No pude conectar con plex.tv ({err}). Reintento en 10 s.',
   'auth.expired': 'La sesión de Plex expiró: volvé a entrar',
   'problem.retry': 'Reintentar',

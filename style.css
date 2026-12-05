@@ -113,7 +113,7 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 .send-opt { text-align: left; padding: 12px 14px; border-radius: 8px; background: #2c2c34; }
 .send-opt.off { opacity: .55; }
 .send-opt .so-n { font-weight: 600; font-size: 15px; }
-.send-opt .so-s { color: var(--dim); font-size: 13px; margin-top: 2px; }
+.send-opt .so-s { color: var(--dim); font-size: 13px; margin-top: 2px; white-space: pre-line; }
 #sheet .meta { color: var(--dim); font-size: 13px; margin-bottom: 10px; }
 #sheet .subs input { width: 20px; height: 20px; accent-color: var(--acc); }
 /* full-screen control of what is playing on a TV or a Chromecast */
@@ -157,3 +157,4 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 #newtv .nt-t span { color: var(--dim); font-size: 13px; }
 #newtv .pop-x { top: 4px; right: 4px; width: 32px; height: 32px; font-size: 14px; }
 #newtv .btn { margin-right: 22px; }
+#newtv .nt-t .nt-m { color: var(--fg, #ddd); font-size: 13px; }
