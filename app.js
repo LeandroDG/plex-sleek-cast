@@ -1442,7 +1442,7 @@
           'context[device][product]': 'Plex Sleek', 'context[device][device]': tv.name || 'TV' });
       } };
       if (!SIGNIN.ws || SIGNIN.ws.readyState !== 1) { clearTimeout(SIGNIN.wait.timer); SIGNIN.wait = null; busy(false); toast('Sin conexión, probá de nuevo.'); return; }
-      SIGNIN.ws.send(JSON.stringify({ t: 'want', to: tv.id, from: me }));
+      SIGNIN.ws.send(JSON.stringify({ t: 'want', to: tv.id, from: me, srv: SRV ? SRV.id : '' }));
     });
   }
   // the sign-in lobby: only while the page is visible and signed in
@@ -1457,7 +1457,9 @@
     ws.onerror = function () {};
     ws.onmessage = function (ev) {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-      if (m.t === 'signin' && m.id && lobbyIgnored().indexOf('signin:' + m.name) < 0) signinNotice(m);
+      // just back from signing a TV in: it still shows its sign-in for a few seconds, don't offer it again
+      var at = +(sessionStorage.getItem('ps.signedInAt') || 0), fresh = at && Date.now() - at < 120000;
+      if (m.t === 'signin' && m.id && !fresh && lobbyIgnored().indexOf('signin:' + m.name) < 0) signinNotice(m);
       else if (m.t === 'auth' && SIGNIN.wait && m.to === SIGNIN.wait.me && m.code && m.cid) { var w = SIGNIN.wait; SIGNIN.wait = null; clearTimeout(w.timer); w.go(m); }
     };
   }
