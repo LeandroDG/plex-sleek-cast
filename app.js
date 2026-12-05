@@ -88,7 +88,8 @@
       // once and the first one to answer wins; servers are tried one after another, the user's own first.
       function probe(res) {
         return Promise.any(serverCands(res).map(function (base) {
-          return withTimeout(fetch(base + '/identity', { headers: { Accept: 'application/json' } }), 5000).then(function (r) {
+          // with the token the server answers with CORS for this page; without it, only for app.plex.tv
+          return withTimeout(fetch(base + '/identity?X-Plex-Token=' + encodeURIComponent(res.accessToken || ''), { headers: { Accept: 'application/json' } }), 5000).then(function (r) {
             if (!r.ok) throw new Error(r.status);
             return { base: base, token: res.accessToken, name: res.name, id: res.clientIdentifier };
           });
