@@ -778,7 +778,7 @@
   // Pairing: on the TV, Ajustes -> Control desde el celular shows a QR code that opens this page with
   // #pair=<room>.<key>.<name>. Both sides talk through a relay (Cloudflare Worker) with every message encrypted with
   // that key (AES-GCM): the relay can't read them, and no Plex token travels. The TV plays from its own server.
-  var RELAY = CFG.relay || 'wss://plex-sleek-relay.RELAY_SUBDOMAIN.workers.dev';
+  var RELAY = CFG.relay || 'wss://plex-sleek-relay.plexsleek.workers.dev';
   var TVS = [];
   try { TVS = JSON.parse(localStorage.getItem('ps.tvs') || '[]'); } catch (e) { TVS = []; }
   var TVC = null; // the TV whose playback the bottom bar shows
