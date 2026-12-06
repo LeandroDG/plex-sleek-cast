@@ -1644,9 +1644,22 @@
       list.appendChild(b);
       return b;
     }
-    var dest = tvTarget();
-    if (dest) option('Este celular', 'Ver acá en vez de en ' + dest.name, true, function () {
-      setTarget(null); close(); toast('Listo: se ve en este celular.'); if (CUR_ITEM) render();
+    var dest = tvTarget(), onTvNow = tvMode() ? TVC : null;
+    if (dest || onTvNow) option('Este celular', onTvNow ? 'Seguir acá lo que se ve en ' + onTvNow.name : 'Ver acá en vez de en ' + dest.name, true, function () {
+      setTarget(null); close();
+      // playing on a TV: stop it there and go on here from the same point
+      if (onTvNow && onTvNow.st && onTvNow.st.rk) {
+        var rk = onTvNow.st.rk, pos = tvPos(onTvNow.st, onTvNow.stAt);
+        tvSend(onTvNow, { c: 'stop' }); onTvNow.st.a = 0; tvBar();
+        remoteLog('enviar', 'pasar de ' + onTvNow.name + ' a este celular · rk ' + rk + ' · ' + Math.round(pos / 1000) + 's');
+        api('/library/metadata/' + rk).then(function (mc) {
+          var full = (mc.Metadata || [])[0];
+          if (!full) throw new Error('no encontrado');
+          playHere(full, pos);
+        }).catch(function (e) { toast('No se pudo seguir acá: ' + e.message); });
+        return;
+      }
+      toast('Listo: se ve en este celular.'); if (CUR_ITEM) render();
     });
     TVS.forEach(function (t) {
       option(t.name + (dest === t ? ' ✓' : ''), (t.model ? t.model + '\n' : '') + (t.online ? (tvPlaying(t) ? 'Plex Sleek abierto · reproduciendo ' + (t.st.title || '') : 'Plex Sleek abierto') : 'App cerrada: abrila en la tele'),
