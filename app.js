@@ -1393,9 +1393,9 @@
     }
   }
   // one option: a list (audio, subtitles) or a value changed with ◀ ▶ (everything else, same as the TV's menu)
-  function drawOptions(node, opts) {
+  function drawOptions(node, opts, title) {
     node.textContent = '';
-    if (opts.length) node.appendChild(el('h4', null, 'Opciones'));
+    if (opts.length && title !== '') node.appendChild(el('h4', null, title || 'Opciones'));
     opts.forEach(function (o) {
       var row = el('div', 'c-opt');
       row.appendChild(el('span', 'co-l', o.label));
@@ -1557,6 +1557,79 @@
   function srtToVtt(txt) {
     return 'WEBVTT\n\n' + txt.replace(/\r/g, '').replace(/^\uFEFF/, '').replace(/(\d\d:\d\d:\d\d),(\d\d\d)/g, '$1.$2').replace(/^\d+\n(?=\d\d:)/gm, '');
   }
+  // The TV's subtitle look, speed and sleep timer, here too. The look is kept (PREFS, same values as the TV's);
+  // speed and the timer last while playing here, across episodes, like on the TV.
+  var SUB_SIZES = [{ l: t('subs.size.small'), vm: 3.4 }, { l: t('subs.size.medium'), vm: 4.3 }, { l: t('subs.size.large'), vm: 5.4 }, { l: t('subs.size.huge'), vm: 6.7 }];
+  var SUB_COLORS = [{ l: t('subs.color.yellow'), c: '#ffd400' }, { l: t('subs.color.white'), c: '#fff' }, { l: t('subs.color.cyan'), c: '#7fd8ff' }];
+  var SUB_EDGES = [t('subs.edge.outline'), t('subs.edge.shadow'), t('subs.edge.box')];
+  var SUB_POS = [t('subs.pos.bottom'), t('subs.pos.top')];
+  var SPEEDS = [0.75, 1, 1.25, 1.5], SLEEP_OPTS = [0, -1, 15, 30, 60, 90];
+  var HERE_PLAY = { speed: 1, sleepAt: 0, sleepEp: false };
+  function subPref(k, def) { return PREFS[k] == null ? def : PREFS[k]; }
+  function hereCueStyle() {
+    var st = $('here-cue');
+    if (!st) { st = document.createElement('style'); st.id = 'here-cue'; document.head.appendChild(st); }
+    var size = SUB_SIZES[subPref('subSize', 1)] || SUB_SIZES[1], color = (SUB_COLORS[subPref('subColor', 0)] || SUB_COLORS[0]).c, e = subPref('subEdge', 0);
+    var edge = e === 2 ? 'background: rgba(0,0,0,.72); text-shadow: none;'
+      : e === 1 ? 'background: transparent; text-shadow: 2px 2px 3px #000, 0 0 6px #000;'
+      : 'background: transparent; text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 5px #000;';
+    st.textContent = '#here video::cue { font-family: system-ui, "Segoe UI", Arial, sans-serif; font-weight: 600; font-size: ' + size.vm + 'vmin; color: ' + color + '; ' + edge + ' }';
+  }
+  hereCueStyle();
+  // position and delay go on the cues themselves (their own times are kept to shift from)
+  function hereCueLayout(h) {
+    var tr = h.subTrack && h.subTrack.track, cues = tr && tr.cues, d = h.subDelay || 0, top = subPref('subPos', 0) === 1;
+    if (!cues) return;
+    for (var i = 0; i < cues.length; i++) {
+      var c = cues[i];
+      if (c._s == null) { c._s = c.startTime; c._e = c.endTime; }
+      c.startTime = Math.max(0, c._s + d); c.endTime = Math.max(0, c._e + d);
+      try { c.line = top ? 0 : 'auto'; } catch (e) {}
+    }
+  }
+  function sleepIdx() {
+    var i = HERE_PLAY.sleepEp ? 1 : 0;
+    if (HERE_PLAY.sleepAt) { i = 2; while (i < SLEEP_OPTS.length - 1 && (HERE_PLAY.sleepAt - Date.now()) / 60000 > SLEEP_OPTS[i] + 0.5) i++; }
+    return i;
+  }
+  function sleepLabel() {
+    return HERE_PLAY.sleepAt ? t('sleep.left', { m: Math.max(1, Math.ceil((HERE_PLAY.sleepAt - Date.now()) / 60000)) }) : HERE_PLAY.sleepEp ? t('sleep.ep') : t('sleep.off');
+  }
+  function hereSpeed(h) { try { h.v.defaultPlaybackRate = HERE_PLAY.speed; h.v.playbackRate = HERE_PLAY.speed; } catch (e) {} }
+  // the rows changed with ◀ ▶ (same as the TV's menu): subtitle look, then playback
+  function hereLookRows(h) {
+    var out = [];
+    function row(label, list, k, pref, wrap, after) {
+      out.push({ label: label, value: list[k], change: function (d) {
+        var n = wrap ? (k + d + list.length) % list.length : Math.max(0, Math.min(list.length - 1, k + d));
+        if (n === k) return;
+        PREFS[pref] = n; savePrefs(); after();
+      } });
+    }
+    row(t('look.size'), SUB_SIZES.map(function (x) { return x.l; }), subPref('subSize', 1), 'subSize', false, hereCueStyle);
+    row(t('look.color'), SUB_COLORS.map(function (x) { return x.l; }), subPref('subColor', 0), 'subColor', true, hereCueStyle);
+    row(t('look.edge'), SUB_EDGES, subPref('subEdge', 0), 'subEdge', true, hereCueStyle);
+    row(t('look.pos'), SUB_POS, subPref('subPos', 0), 'subPos', true, function () { hereCueLayout(h); });
+    if (h.subTrack) out.push({ label: t('look.delay'), value: t('menu.delayValue', { d: (h.subDelay > 0 ? '+' : '') + (h.subDelay || 0).toFixed(1) }),
+      change: function (d) { h.subDelay = Math.round(((h.subDelay || 0) + d * 0.1) * 10) / 10; hereCueLayout(h); } });
+    return out;
+  }
+  function herePlayRows(h, restart) {
+    var out = [];
+    out.push({ label: t('menu.speed'), value: t('menu.speedValue', { n: HERE_PLAY.speed }), change: function (d) {
+      var i = Math.max(0, Math.min(SPEEDS.length - 1, SPEEDS.indexOf(HERE_PLAY.speed) + d));
+      HERE_PLAY.speed = SPEEDS[i]; hereSpeed(h);
+    } });
+    out.push({ label: t('menu.sleep'), value: sleepLabel(), change: function (d) {
+      var n = SLEEP_OPTS[(sleepIdx() + d + SLEEP_OPTS.length) % SLEEP_OPTS.length];
+      HERE_PLAY.sleepEp = n === -1; HERE_PLAY.sleepAt = n > 0 ? Date.now() + n * 60000 : 0;
+    } });
+    if (FX.ok) {
+      out.push({ label: t('menu.boost'), value: PREFS.boostDialog ? t('menu.on') : t('menu.off'), change: function () { PREFS.boostDialog = !PREFS.boostDialog; savePrefs(); restart(); } });
+      out.push({ label: t('menu.loudness'), value: PREFS.normalizeLoudness ? t('menu.on') : t('menu.off'), change: function () { PREFS.normalizeLoudness = !PREFS.normalizeLoudness; savePrefs(); restart(); } });
+    }
+    return out;
+  }
   function hereSubs(h) {
     var sub = textSub(h.it);
     if (!sub) return;
@@ -1567,7 +1640,7 @@
       tr.kind = 'subtitles'; tr.label = subLabel(sub, subsSorted(subStreams(h.it))); tr.srclang = sub.languageCode || ''; tr.default = true;
       tr.src = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
       h.v.appendChild(tr);
-      tr.addEventListener('load', function () { try { tr.track.mode = 'showing'; } catch (e) {} });
+      tr.addEventListener('load', function () { try { tr.track.mode = 'showing'; } catch (e) {} hereCueLayout(h); });
       h.subTrack = tr;
     }).catch(function (e) { if (HERE === h) toast('No se pudieron cargar los subtítulos: ' + e.message); });
   }
@@ -1621,8 +1694,13 @@
       h.pauseTimer = setTimeout(function () { if (HERE === h && v.paused && !v.ended && !v.seeking) herePause(h); }, 300);
     });
     v.addEventListener('play', function () { clearTimeout(h.pauseTimer); hidePause(h); });
+    v.addEventListener('playing', function () { if (Math.abs(v.playbackRate - HERE_PLAY.speed) > 0.01) hereSpeed(h); });
+    v.addEventListener('timeupdate', function () {
+      if (HERE_PLAY.sleepAt && Date.now() >= HERE_PLAY.sleepAt) { HERE_PLAY.sleepAt = 0; v.pause(); toast(t('menu.sleep') + ': ' + t('sleep.off')); }
+    });
     v.addEventListener('ended', function () {
       hidePause(h); hereReport('stopped');
+      if (HERE_PLAY.sleepEp) { HERE_PLAY.sleepEp = false; return; } // "al terminar este video": no next one
       if (hereDone(h) && h.nb && h.nb.next) upNext(h.nb.next, function () { if (HERE === h) playFull(h.nb.next, 'here'); });
     });
     if (wasOpen) history.replaceState({ here: 1 }, ''); else history.pushState({ here: 1 }, '');
@@ -1659,6 +1737,8 @@
       }
       pickSub(o);
     });
+    var look = el('div', 'h-opts'); box.appendChild(look);
+    (function drawLook() { drawOptions(look, hereLookRows(h).map(function (o) { var c = o.change; o.change = function (d) { c(d); drawLook(); }; return o; }), t('menu.subLook')); })();
     function pickSub(o) {
       setStream(it, 3, o.id).then(function () {
         if (HERE !== h) return;
@@ -1676,6 +1756,8 @@
     if (audios.length > 1) group('Audio', audios.map(function (x) { return { id: x.id, label: PC.streamLabel(x), on: x === selA }; }), function (o) {
       setStream(it, 2, o.id).then(restart, function (e) { toast('No se pudo cambiar: ' + e.message); });
     });
+    var play = el('div', 'h-opts'); box.appendChild(play);
+    (function drawPlay() { drawOptions(play, herePlayRows(h, function () { pop.close(); restart(); }).map(function (o) { var c = o.change; o.change = function (d) { c(d); drawPlay(); }; return o; }), t('menu.playback')); })();
     group('Calidad máxima', PC.QUALITIES.map(function (q, i) { return { i: i, label: q.label, on: i === (PREFS.maxQ || 0) }; }), function (o) {
       PREFS.maxQ = o.i; savePrefs(); restart();
     });

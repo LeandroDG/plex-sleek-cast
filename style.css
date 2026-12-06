@@ -144,11 +144,11 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 #ctl .c-btns .icon:disabled { opacity: .3; }
 #ctl .c-btns .big { width: 60px; height: 60px; background: var(--fg); color: #111; border-radius: 50%; }
 #ctl h4 { margin: 18px 0 8px; font-size: 14px; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; }
-#ctl .c-opt { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #1d1d22; }
-#ctl .co-l { flex: 1; font-size: 15px; }
-#ctl .co-v { min-width: 110px; text-align: center; font-size: 14px; color: var(--acc); }
+#ctl .c-opt, .h-opts .c-opt { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #1d1d22; }
+#ctl .co-l, .h-opts .co-l { flex: 1; font-size: 15px; }
+#ctl .co-v, .h-opts .co-v { min-width: 110px; text-align: center; font-size: 14px; color: var(--acc); }
 #ctl .c-opt select { max-width: 60%; padding: 8px; border-radius: 6px; background: var(--card); color: var(--fg); border: 0; font: inherit; font-size: 14px; }
-#ctl .c-opt .icon { width: 36px; height: 36px; }
+#ctl .c-opt .icon, .h-opts .c-opt .icon { width: 36px; height: 36px; }
 #ctl .c-how .sh-line { font-size: 14px; margin: 4px 0; }
 #r-art, #r-info { cursor: pointer; }
 #scan { position: fixed; inset: 0; z-index: 11; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; }
@@ -190,3 +190,5 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 .send-opt .ss-score { color: var(--dim); font-weight: 400; font-size: 13px; white-space: nowrap; }
 .sub-del { color: var(--dim); }
 .btn.danger { background: var(--err); color: #fff; }
+
+.h-opts h4 { margin: 14px 0 2px; font-size: 13px; color: var(--dim); font-weight: 600; }

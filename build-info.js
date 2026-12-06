@@ -1,1 +1,1 @@
-window.BUILD_INFO = {"version": "0.7.3", "platform": "mobile"};
+window.BUILD_INFO = {"version": "0.7.4", "platform": "mobile"};
