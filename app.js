@@ -484,19 +484,27 @@
     d.appendChild(acts);
     [trackPicker(it, 2), trackPicker(it, 3)].forEach(function (r) { if (r) d.appendChild(r); });
     var more = el('div', 'actions');
-    var seen = el('button', 'btn', it.viewCount ? 'Marcar como no visto' : 'Marcar como visto');
-    seen.onclick = function () {
-      var watched = !it.viewCount;
+    // half-way through (also when seen before): both, to finish it or to forget the progress
+    var seen = el('button', 'btn', 'Marcar como visto'), unseen = el('button', 'btn', 'Marcar como no visto');
+    function drawSeen() {
+      seen.classList.toggle('hidden', !(it.viewOffset || !it.viewCount));
+      unseen.classList.toggle('hidden', !(it.viewOffset || it.viewCount));
+    }
+    function mark(watched) {
       fetch(url(watched ? '/:/scrobble' : '/:/unscrobble', { key: it.ratingKey, identifier: 'com.plexapp.plugins.library' })).then(function (r) {
         if (!r.ok) throw new Error('servidor ' + r.status);
-        it.viewCount = watched ? 1 : 0; it.viewOffset = 0;
-        seen.textContent = watched ? 'Marcar como no visto' : 'Marcar como visto';
+        it.viewCount = watched ? (it.viewCount || 0) + 1 : 0; it.viewOffset = 0;
+        drawSeen();
+        if (acts.isConnected) fillActs(acts, it); // no more "Seguir desde"
         toast(watched ? 'Marcado como visto' : 'Marcado como no visto');
       }).catch(function (e) { toast('No se pudo: ' + e.message); });
-    };
+    }
+    seen.onclick = function () { mark(true); };
+    unseen.onclick = function () { mark(false); };
+    drawSeen();
     var info = el('button', 'btn', t('menu.info'));
     info.onclick = function () { sheet(t('menu.info'), PC.infoLines(it)); };
-    more.appendChild(seen); more.appendChild(info);
+    more.appendChild(seen); more.appendChild(unseen); more.appendChild(info);
     d.appendChild(more);
     d.appendChild(el('div', 'sum', it.summary || ''));
     view.appendChild(d);
