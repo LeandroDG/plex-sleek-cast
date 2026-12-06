@@ -656,6 +656,14 @@
       var fx = PC.fxParams(PREFS, PC.selected(PC.partOf(it), 2), FX.ok);
       for (var k in fx) p[k] = fx[k];
     }
+    if (mode === 'here-copy') {
+      // phone: the video as it is (H.264 or HEVC up to 10-bit), the audio to AAC stereo, subtitles apart (as text)
+      p['X-Plex-Client-Profile-Extra'] = ['add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=hevc,h264&audioCodec=aac&replace=true)',
+        'add-limitation(scope=videoCodec&scopeName=hevc&type=upperBound&name=video.bitDepth&value=10&replace=true)',
+        'add-limitation(scope=videoAudioCodec&scopeName=*&type=upperBound&name=audio.channels&value=2&replace=true)'].join('+');
+      p.maxVideoBitrate = 200000;
+      p.subtitles = 'none';
+    }
     if (mode === 'copy') {
       // the TV-style profile that also lets HEVC up to 10-bit into the stream (same as the LG and Samsung builds)
       p['X-Plex-Platform'] = 'Samsung Tizen';
@@ -983,7 +991,8 @@
   }
   // what is happening to the stream, for the info sheet: the device, then the server's decision per track
   function howLines(where, mode, dec) {
-    var name = { direct: 'archivo original', copy: 'video copiado (HEVC)', convert: 'convertido a H.264', pass: 'video copiado' }[mode] || mode || '?';
+    var name = { direct: 'archivo original', copy: 'video copiado (HEVC)', convert: 'convertido a H.264', pass: 'video copiado',
+      'here-copy': 'video sin convertir (el servidor solo pasa el audio a AAC)' }[mode] || mode || '?';
     var out = ['En ' + where + ': ' + name];
     if (mode === 'direct') out.push(t('how.direct'));
     else if (dec) out = out.concat(PC.decisionLines(dec));
@@ -1164,20 +1173,66 @@
   // (Chrome on Android plays HLS natively; elsewhere hls.js is loaded for it). Progress is reported to Plex like
   // any player, so "Seguir viendo" and watched marks stay right.
   var HERE = null;
+  // "copy": the server only repackages the file as HLS: the video goes as it is (H.264, or HEVC when this phone decodes
+  // it) and only the audio becomes AAC stereo, so the quality is the original and the server barely works. The chosen
+  // subtitle goes as text over the video (a separate subtitle file of the library) instead of burned in.
+  // "copyjs": the same stream through hls.js (Media Source). It goes first where Media Source takes the video: Chrome's
+  // own HLS player was seen to play the sound of HEVC in MPEG-TS with no picture (2026-12-06).
+  var HEVC_TYPES = ['video/mp4; codecs="hvc1.2.4.L123.B0"', 'video/mp4; codecs="hev1.2.4.L123.B0"'];
+  function mseTakes(types) { return !!window.MediaSource && types.some(function (t) { return MediaSource.isTypeSupported(t); }); }
+  function hevcHere() {
+    var v = document.createElement('video');
+    return HEVC_TYPES.some(function (t) { return v.canPlayType(t); }) || mseTakes(HEVC_TYPES);
+  }
+  // the subtitle can go as text: none chosen, or a separate srt/vtt file the server hands out as it is
+  function subAsText(it) {
+    var sub = subChosen(it);
+    return !sub || (!!sub.key && /^(srt|vtt|webvtt)$/i.test(sub.codec || ''));
+  }
   function hereModes(it) {
-    var m = (it.Media || [])[0] || {}, v = document.createElement('video');
-    var ok = /^(mp4|m4v|mov)$/.test(m.container || '') && /^h264$/.test(m.videoCodec || '') && /^(aac|mp3)$/.test(m.audioCodec || '') &&
+    var m = (it.Media || [])[0] || {}, v = document.createElement('video'), vc = (m.videoCodec || '').toLowerCase();
+    var ok = /^(mp4|m4v|mov)$/.test(m.container || '') && vc === 'h264' && /^(aac|mp3)$/.test(m.audioCodec || '') &&
       v.canPlayType('video/mp4; codecs="avc1.640028"');
-    if (!ok) return ['convert'];
-    return wantsConvert(it) ? ['convert', 'direct'] : ['direct', 'convert'];
+    var q = qualityCap();
+    // what only a conversion does, besides subtitles: audio enhancements or a quality cap below the file
+    var fxOrCap = audioFx(it) || !!(q.kbps && m.bitrate && m.bitrate > q.kbps);
+    var copy = !fxOrCap && subAsText(it) && (vc === 'h264' || (/^(hevc|h265)$/.test(vc) && hevcHere()));
+    // the file itself, with the subtitle as text, unless the server has to pick another audio track
+    if (ok && !fxOrCap && !needsServerAudio(it) && subAsText(it)) return ['direct', 'convert'];
+    var native = !!v.canPlayType('application/vnd.apple.mpegurl');
+    var mse = mseTakes(vc === 'h264' ? ['video/mp4; codecs="avc1.640028"'] : HEVC_TYPES);
+    var copies = mse ? ['copyjs'].concat(native ? ['copy'] : []) : ['copy'];
+    if (copy) return copies.concat(['convert'], ok ? ['direct'] : []);
+    return ok ? ['convert', 'direct'] : ['convert'];
+  }
+  // SubRip to WebVTT, for a <track>
+  function srtToVtt(txt) {
+    return 'WEBVTT\n\n' + txt.replace(/\r/g, '').replace(/^\uFEFF/, '').replace(/(\d\d:\d\d:\d\d),(\d\d\d)/g, '$1.$2').replace(/^\d+\n(?=\d\d:)/gm, '');
+  }
+  function hereSubs(h) {
+    var sub = subChosen(h.it);
+    if (!sub || !sub.key) return;
+    fetch(url(sub.key)).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).then(function (txt) {
+      if (HERE !== h) return;
+      var vtt = /^\s*WEBVTT/.test(txt) ? txt : srtToVtt(txt);
+      var tr = document.createElement('track');
+      tr.kind = 'subtitles'; tr.label = sub.displayTitle || 'Subtítulos'; tr.srclang = sub.languageCode || ''; tr.default = true;
+      tr.src = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+      h.v.appendChild(tr);
+      tr.addEventListener('load', function () { try { tr.track.mode = 'showing'; } catch (e) {} });
+      h.subTrack = tr;
+    }).catch(function (e) { if (HERE === h) toast('No se pudieron cargar los subtítulos: ' + e.message); });
   }
   function needHlsJs() {
     if (document.createElement('video').canPlayType('application/vnd.apple.mpegurl')) return Promise.resolve(null);
-    if (window.Hls) return Promise.resolve(window.Hls);
+    return loadHlsJs();
+  }
+  function loadHlsJs() {
+    if (window.Hls) return Promise.resolve(window.Hls.isSupported() ? window.Hls : null);
     return new Promise(function (res, rej) {
       var sc = document.createElement('script');
-      sc.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
-      sc.onload = function () { res(window.Hls); }; sc.onerror = function () { rej(new Error('no se pudo cargar el reproductor HLS')); };
+      sc.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js'; // 1.6+ reads HEVC inside MPEG-TS
+      sc.onload = function () { res(window.Hls && window.Hls.isSupported() ? window.Hls : null); }; sc.onerror = function () { rej(new Error('no se pudo cargar el reproductor HLS')); };
       document.head.appendChild(sc);
     });
   }
@@ -1202,7 +1257,11 @@
     prev.onclick = function () { if (h.nb && h.nb.prev) playFull(h.nb.prev, 'here'); };
     next.onclick = function () { if (h.nb && h.nb.next) playFull(h.nb.next, 'here'); };
     info.onclick = function () {
-      sheet('Cómo se reproduce', PC.infoLines(it).then(function (lines) { return howLines('este celular', h.att && h.att.mode, h.dec).concat([''], lines); }));
+      var md = h.att && h.att.mode, sub = h.subTrack ? ['Subtítulos: ' + h.subTrack.label + ' (como texto, sin grabar en el video)'] : [];
+      var tried = h.diag.filter(function (a) { return a.why; }).map(function (a) { return 'Probado antes: ' + a.mode + ' · ' + a.why; });
+      sheet('Cómo se reproduce', PC.infoLines(it).then(function (lines) {
+        return howLines('este celular', md === 'copy' || md === 'copyjs' ? 'here-copy' : md, h.dec).concat(sub, tried, [''], lines);
+      }));
     };
     PC.neighbors(it).then(function (nb) { if (HERE === h) { h.nb = nb; prev.disabled = !nb.prev; next.disabled = !nb.next; } }).catch(function () {});
     // the pause screen, like the TV's: what is playing and what to do next; a tap elsewhere resumes
@@ -1258,15 +1317,30 @@
       if (e.message) att.why += ' (' + e.message + ')';
       hereNext();
     };
+    if (h.subTrack) { h.subTrack.remove(); h.subTrack = null; }
     if (mode === 'direct') {
       var part = (((h.it.Media || [])[0] || {}).Part || [])[0] || {};
       h.base = 0;
+      if (subAsText(h.it)) hereSubs(h);
       v.src = url(part.key);
       v.addEventListener('loadedmetadata', function once() { v.removeEventListener('loadedmetadata', once); if (h.offset) v.currentTime = h.offset / 1000; });
       return;
     }
     // the stream covers the whole file and the browser jumps to the resume point, so its own bar shows the real time
-    var p = transcodeParams(h.it, 0, h.session, 'convert');
+    var copying = mode === 'copy' || mode === 'copyjs';
+    var p = transcodeParams(h.it, 0, h.session, copying ? 'here-copy' : 'convert');
+    if (copying) {
+      hereSubs(h);
+      // a stream the phone can't really decode either never starts or plays sound over a black picture: next mode
+      clearTimeout(h.watch);
+      var check = function (why) { if (HERE === h && h.att === att && (!v.videoWidth || v.currentTime < 0.5)) { att.why = why; hereNext(); } };
+      h.watch = setTimeout(function () { check('no arrancó en 25 s'); }, 25000);
+      v.addEventListener('playing', function once() {
+        v.removeEventListener('playing', once);
+        clearTimeout(h.watch);
+        h.watch = setTimeout(function () { if (HERE === h && h.att === att && !v.videoWidth) { att.why = 'se oye pero no se ve (el celular no decodifica este video)'; hereNext(); } }, 3000);
+      });
+    }
     h.base = 0;
     v.addEventListener('loadedmetadata', function once() { v.removeEventListener('loadedmetadata', once); if (h.offset && HERE === h) v.currentTime = h.offset / 1000; });
     h.dec = null;
@@ -1275,7 +1349,7 @@
       return r.json();
     }).then(function (dec) {
       h.dec = dec;
-      return needHlsJs();
+      return mode === 'copyjs' ? loadHlsJs() : needHlsJs();
     }).then(function (Hls) {
       if (HERE !== h) return;
       var src = url('/video/:/transcode/universal/start.m3u8', p);

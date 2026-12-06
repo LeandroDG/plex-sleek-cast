@@ -11,7 +11,8 @@ self.addEventListener('activate', function (e) {
 self.addEventListener('fetch', function (e) {
   var req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
-  e.respondWith(fetch(req).then(function (res) {
+  // the page itself always asks the server again (no 10-minute browser cache): a publish shows on the next open
+  e.respondWith(fetch(req, req.mode === 'navigate' ? { cache: 'no-cache' } : undefined).then(function (res) {
     if (res.ok && res.type === 'basic') {
       var copy = res.clone();
       caches.open(CACHE).then(function (c) { c.put(req, copy); });
