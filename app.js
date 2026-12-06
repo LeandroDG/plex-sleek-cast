@@ -205,8 +205,15 @@
       return (order[a.languageCode] - order[b.languageCode]) || ((b.key ? 1 : 0) - (a.key ? 1 : 0)) || (list.indexOf(a) - list.indexOf(b));
     });
   }
-  function subLabel(x) {
-    return PC.streamLabel(x) + (x.forced ? ' (forzados)' : '') + (x.key ? ' · externo' : ' · interno');
+  // "Español · ext 2": int (in the video file) or ext (separate file), numbered within the same language and kind so
+  // three Spanish files can be told apart
+  function subLabel(x, list) {
+    var n = 0;
+    (list || [x]).some(function (y) {
+      if (y.languageCode === x.languageCode && !!y.key === !!x.key) n++;
+      return y === x;
+    });
+    return PC.streamLabel(x) + (x.forced ? ' (forzados)' : '') + ' · ' + (x.key ? 'ext' : 'int') + ' ' + n;
   }
   function trackPicker(it, type) {
     var list = PC.streams(PC.partOf(it), type);
@@ -217,7 +224,7 @@
     if (type === 3) { var none = el('option', null, 'Sin subtítulos'); none.value = '0'; sel.appendChild(none); }
     var chosen = PC.selected(PC.partOf(it), type) || (type === 2 ? list[0] : null);
     list.forEach(function (x) {
-      var o = el('option', null, type === 3 ? subLabel(x) : PC.streamLabel(x) + (x.forced ? ' (forzados)' : ''));
+      var o = el('option', null, type === 3 ? subLabel(x, list) : PC.streamLabel(x) + (x.forced ? ' (forzados)' : ''));
       o.value = String(x.id); if (x === chosen) o.selected = true;
       sel.appendChild(o);
     });
@@ -1167,7 +1174,7 @@
     var audios = PC.streams(part, 2), subs = PC.streams(part, 3), selA = PC.selected(part, 2) || audios[0], selS = PC.selected(part, 3);
     if (audios.length > 1) out.push({ label: 'Audio', list: audios.map(function (x) { return { id: x.id, l: PC.streamLabel(x), sel: x === selA }; }),
       pick: function (id) { setStream(it, 2, id).then(restart, function (e) { toast('No se pudo: ' + e.message); }); } });
-    if (subs.length) out.push({ label: 'Subtítulos', list: [{ id: 0, l: 'Sin subtítulos', sel: !selS }].concat(subsSorted(subs).map(function (x) { return { id: x.id, l: subLabel(x), sel: x === selS }; })),
+    if (subs.length) out.push({ label: 'Subtítulos', list: [{ id: 0, l: 'Sin subtítulos', sel: !selS }].concat(subsSorted(subs).map(function (x, i, all) { return { id: x.id, l: subLabel(x, all), sel: x === selS }; })),
       pick: function (id) { setStream(it, 3, id).then(restart, function (e) { toast('No se pudo: ' + e.message); }); } });
     out.push({ label: t('menu.maxQuality'), value: qualityCap().label, change: function (d) {
       var n = Math.max(0, Math.min(PC.QUALITIES.length - 1, PREFS.maxQ + d));
@@ -1266,7 +1273,7 @@
       if (HERE !== h) return;
       var vtt = /^\s*WEBVTT/.test(txt) ? txt : srtToVtt(txt);
       var tr = document.createElement('track');
-      tr.kind = 'subtitles'; tr.label = PC.streamLabel(sub) + ' · externo'; tr.srclang = sub.languageCode || ''; tr.default = true;
+      tr.kind = 'subtitles'; tr.label = subLabel(sub, subsSorted(subStreams(h.it))); tr.srclang = sub.languageCode || ''; tr.default = true;
       tr.src = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
       h.v.appendChild(tr);
       tr.addEventListener('load', function () { try { tr.track.mode = 'showing'; } catch (e) {} });
