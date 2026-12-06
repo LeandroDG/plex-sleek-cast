@@ -195,15 +195,29 @@
       if (!r.ok) throw new Error('servidor ' + r.status);
     });
   }
+  // Subtitles: every track, saying which come in the video file (interno) and which are a separate file (externo).
+  // In each language the separate files go first: they show as text without converting the video, and when an
+  // internal one is chosen the phone shows the separate file of the same language instead (textSub).
+  function subsSorted(list) {
+    var order = {};
+    list.forEach(function (x, i) { if (!(x.languageCode in order)) order[x.languageCode] = i; });
+    return list.slice().sort(function (a, b) {
+      return (order[a.languageCode] - order[b.languageCode]) || ((b.key ? 1 : 0) - (a.key ? 1 : 0)) || (list.indexOf(a) - list.indexOf(b));
+    });
+  }
+  function subLabel(x) {
+    return PC.streamLabel(x) + (x.forced ? ' (forzados)' : '') + (x.key ? ' · externo' : ' · interno');
+  }
   function trackPicker(it, type) {
     var list = PC.streams(PC.partOf(it), type);
+    if (type === 3) list = subsSorted(list);
     if (type === 3 ? !list.length : list.length < 2) return null;
     var row = el('label', 'subs'), sel = el('select');
     row.appendChild(el('span', null, type === 2 ? 'Audio' : 'Subtítulos'));
     if (type === 3) { var none = el('option', null, 'Sin subtítulos'); none.value = '0'; sel.appendChild(none); }
     var chosen = PC.selected(PC.partOf(it), type) || (type === 2 ? list[0] : null);
     list.forEach(function (x) {
-      var o = el('option', null, PC.streamLabel(x) + (x.forced ? ' (forzados)' : ''));
+      var o = el('option', null, type === 3 ? subLabel(x) : PC.streamLabel(x) + (x.forced ? ' (forzados)' : ''));
       o.value = String(x.id); if (x === chosen) o.selected = true;
       sel.appendChild(o);
     });
@@ -1153,7 +1167,7 @@
     var audios = PC.streams(part, 2), subs = PC.streams(part, 3), selA = PC.selected(part, 2) || audios[0], selS = PC.selected(part, 3);
     if (audios.length > 1) out.push({ label: 'Audio', list: audios.map(function (x) { return { id: x.id, l: PC.streamLabel(x), sel: x === selA }; }),
       pick: function (id) { setStream(it, 2, id).then(restart, function (e) { toast('No se pudo: ' + e.message); }); } });
-    if (subs.length) out.push({ label: 'Subtítulos', list: [{ id: 0, l: 'Sin subtítulos', sel: !selS }].concat(subs.map(function (x) { return { id: x.id, l: PC.streamLabel(x), sel: x === selS }; })),
+    if (subs.length) out.push({ label: 'Subtítulos', list: [{ id: 0, l: 'Sin subtítulos', sel: !selS }].concat(subsSorted(subs).map(function (x) { return { id: x.id, l: subLabel(x), sel: x === selS }; })),
       pick: function (id) { setStream(it, 3, id).then(restart, function (e) { toast('No se pudo: ' + e.message); }); } });
     out.push({ label: t('menu.maxQuality'), value: qualityCap().label, change: function (d) {
       var n = Math.max(0, Math.min(PC.QUALITIES.length - 1, PREFS.maxQ + d));
@@ -1252,7 +1266,7 @@
       if (HERE !== h) return;
       var vtt = /^\s*WEBVTT/.test(txt) ? txt : srtToVtt(txt);
       var tr = document.createElement('track');
-      tr.kind = 'subtitles'; tr.label = sub.displayTitle || 'Subtítulos'; tr.srclang = sub.languageCode || ''; tr.default = true;
+      tr.kind = 'subtitles'; tr.label = PC.streamLabel(sub) + ' · externo'; tr.srclang = sub.languageCode || ''; tr.default = true;
       tr.src = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
       h.v.appendChild(tr);
       tr.addEventListener('load', function () { try { tr.track.mode = 'showing'; } catch (e) {} });
@@ -1293,7 +1307,8 @@
     prev.onclick = function () { if (h.nb && h.nb.prev) playFull(h.nb.prev, 'here'); };
     next.onclick = function () { if (h.nb && h.nb.next) playFull(h.nb.next, 'here'); };
     info.onclick = function () {
-      var md = h.att && h.att.mode, sub = h.subTrack ? ['Subtítulos: ' + h.subTrack.label + ' (como texto, sin grabar en el video)'] : [];
+      var chosen = subChosen(it), swapped = chosen && !chosen.key && h.subTrack;
+      var md = h.att && h.att.mode, sub = h.subTrack ? ['Subtítulos: ' + h.subTrack.label + (swapped ? ' (el externo en lugar del interno elegido)' : '') + ' · como texto, sin grabar en el video'] : [];
       var tried = h.diag.filter(function (a) { return a.why; }).map(function (a) { return 'Probado antes: ' + a.mode + ' · ' + a.why; });
       sheet('Cómo se reproduce', PC.infoLines(it).then(function (lines) {
         return howLines('este celular', md === 'copy' || md === 'copyjs' ? 'here-copy' : md, h.dec).concat(sub, tried, [''], lines);
