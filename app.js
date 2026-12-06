@@ -1415,7 +1415,8 @@
     info.setAttribute('aria-label', 'Cómo se reproduce');
     prev.disabled = next.disabled = true;
     bar.appendChild(el('div', 'h-title', it.type === 'episode' ? it.grandparentTitle + ' · T' + it.parentIndex + 'E' + it.index + ' · ' + it.title : it.title));
-    var opts = el('button', 'icon h-cc', 'CC'); opts.setAttribute('aria-label', 'Subtítulos, audio y calidad');
+    var opts = el('button', 'icon h-gear'); opts.setAttribute('aria-label', 'Ajustes: subtítulos, audio y calidad');
+    opts.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M19.14 12.94a7.5 7.5 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.3 7.3 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.5 7.5 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.12.22.38.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.48 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg>';
     [prev, next, opts, info, x].forEach(function (b) { bar.appendChild(b); });
     opts.onclick = function () { hereOptions(h); };
     var v = document.createElement('video');
@@ -1451,7 +1452,7 @@
   // Subtitles, audio track and quality while it plays here. A subtitle that can go as text changes on the spot; any
   // other change starts the stream again from the same point (the server makes it with the new choice).
   function hereOptions(h) {
-    var it = h.it, part = PC.partOf(it), pop = popup('sheet', 'Subtítulos, audio y calidad'), box = pop.box;
+    var it = h.it, part = PC.partOf(it), pop = popup('sheet', 'Ajustes'), box = pop.box;
     function group(title, items, onPick) {
       box.appendChild(el('div', 'meta', title));
       var list = el('div', 'send-list');
