@@ -4,7 +4,7 @@ html, body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 
 /* no visible scrollbars anywhere: lists scroll by touch */
 * { scrollbar-width: none; }
 *::-webkit-scrollbar { display: none; }
-body { padding-bottom: calc(env(safe-area-inset-bottom) + 96px); }
+body { padding-bottom: calc(env(safe-area-inset-bottom) + 112px); }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 .hidden { display: none !important; }
 
@@ -67,6 +67,8 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 #r-art { flex: 0 0 40px; height: 60px; border-radius: 4px; background: var(--card) center/cover; }
 #r-info { flex: 1; min-width: 0; padding: 0 8px; }
 #r-title { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#r-sub { font-size: 12px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#r-sub:empty { display: none; }
 #r-time { font-size: 12px; color: var(--dim); }
 #r-row .icon { width: 40px; height: 40px; font-size: 20px; }
 #r-row .big { width: 48px; height: 48px; font-size: 18px; background: var(--fg); color: #111; }

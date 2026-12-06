@@ -781,7 +781,7 @@
     var p = CAST.player;
     if (!NOW) {
       // joined a session started earlier (page reload): show the controls without Plex reporting
-      if (p.isMediaLoaded && p.mediaInfo) { $('remote').classList.remove('hidden'); $('r-title').textContent = p.title || ''; updateRemote(); }
+      if (p.isMediaLoaded && p.mediaInfo) { $('remote').classList.remove('hidden'); $('r-title').textContent = p.title || ''; $('r-sub').textContent = ''; updateRemote(); }
       return;
     }
     if (e.field === 'isConnected' && !p.isConnected) { stopNow(); return; }
@@ -820,7 +820,8 @@
   function showRemote() {
     var it = NOW.it;
     $('remote').classList.remove('hidden', 'tv');
-    $('r-title').textContent = it.type === 'episode' ? it.grandparentTitle + ' · T' + it.parentIndex + 'E' + it.index : it.title;
+    $('r-title').textContent = it.type === 'episode' ? it.grandparentTitle : it.title;
+    $('r-sub').textContent = it.type === 'episode' ? 'T' + it.parentIndex + ' E' + it.index + ' · ' + it.title : (it.year || '');
     var poster = it.type === 'episode' ? (it.grandparentThumb || it.thumb) : it.thumb;
     $('r-art').style.backgroundImage = poster ? 'url("' + img(poster, 80, 120) + '")' : '';
     $('r-time').textContent = 'Cargando…';
@@ -1406,7 +1407,8 @@
     if (!tvMode()) { if (r.classList.contains('tv')) { r.classList.remove('tv'); r.classList.add('hidden'); } return; }
     var st = TVC.st, d = st.dur || 0, pos = tvPos(st, TVC.stAt);
     r.classList.add('tv'); r.classList.remove('hidden');
-    $('r-title').textContent = (st.title || '') + (st.sub ? ' · ' + st.sub : '');
+    $('r-title').textContent = st.title || '';
+    $('r-sub').textContent = st.sub || '';
     $('r-play').innerHTML = st.paused ? '&#9654;' : '&#10074;&#10074;';
     $('r-play').setAttribute('aria-label', st.paused ? 'Reproducir' : 'Pausa');
     $('r-prev').disabled = !st.prev; $('r-next').disabled = !st.next;
