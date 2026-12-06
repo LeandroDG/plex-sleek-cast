@@ -334,22 +334,17 @@
     }).catch(function (e) { message('No se pudo abrir: ' + e.message); });
   }
 
-  function detail(it) {
-    CUR_ITEM = it; // what the cast button in the header sends
-    setTitle(it.type === 'episode' ? it.grandparentTitle : it.title, true);
-    var hero = el('div', 'hero');
-    var art = it.type === 'episode' ? (it.thumb || it.grandparentArt) : it.art;
-    if (art) hero.style.backgroundImage = 'url("' + img(art, 960, 540) + '")';
-    view.appendChild(hero);
-    var d = el('div', 'detail');
-    d.appendChild(el('h3', null, it.type === 'episode' ? it.title : it.title));
-    var meta = [];
-    if (it.type === 'episode') meta.push('T' + it.parentIndex + ' E' + it.index);
-    if (it.year) meta.push(it.year);
-    if (it.duration) meta.push(Math.round(it.duration / 60000) + ' min');
-    if (it.contentRating) meta.push(it.contentRating);
-    d.appendChild(el('div', 'meta', meta.join(' · ')));
-    var acts = el('div', 'actions');
+  // the main buttons of an item: they change when a TV or the Chromecast starts or stops playing it (the TV's state
+  // often arrives a moment after the page opens), so they are rebuilt whenever that changes
+  var CUR_ACTS = null;
+  function actsKey(it) {
+    var onTv = tvMode() && String(TVC.st.rk) === String(it.ratingKey), onCast = !!(NOW && String(NOW.it.ratingKey) === String(it.ratingKey));
+    var dest = tvTarget();
+    return [onTv ? TVC.room : '', onCast ? 1 : 0, dest ? dest.room + (dest.online ? 1 : 0) : ''].join('|');
+  }
+  function fillActs(acts, it) {
+    acts.textContent = '';
+    CUR_ACTS = { el: acts, it: it, key: actsKey(it) };
     // watching here comes first; sending it elsewhere (Chromecast, a TV with Plex Sleek) is one button with a picker
     // already playing on a TV or the Chromecast: control it there instead of starting it again here
     var onTv = tvMode() && String(TVC.st.rk) === String(it.ratingKey), onCast = NOW && String(NOW.it.ratingKey) === String(it.ratingKey);
@@ -378,6 +373,30 @@
       toShow.onclick = function () { go('#/item/' + it.grandparentRatingKey); };
       acts.appendChild(toShow);
     }
+  }
+  function refreshActs() {
+    var c = CUR_ACTS;
+    if (!c || !c.el.isConnected || CUR_ITEM !== c.it) return;
+    if (actsKey(c.it) !== c.key) fillActs(c.el, c.it);
+  }
+
+  function detail(it) {
+    CUR_ITEM = it; // what the cast button in the header sends
+    setTitle(it.type === 'episode' ? it.grandparentTitle : it.title, true);
+    var hero = el('div', 'hero');
+    var art = it.type === 'episode' ? (it.thumb || it.grandparentArt) : it.art;
+    if (art) hero.style.backgroundImage = 'url("' + img(art, 960, 540) + '")';
+    view.appendChild(hero);
+    var d = el('div', 'detail');
+    d.appendChild(el('h3', null, it.type === 'episode' ? it.title : it.title));
+    var meta = [];
+    if (it.type === 'episode') meta.push('T' + it.parentIndex + ' E' + it.index);
+    if (it.year) meta.push(it.year);
+    if (it.duration) meta.push(Math.round(it.duration / 60000) + ' min');
+    if (it.contentRating) meta.push(it.contentRating);
+    d.appendChild(el('div', 'meta', meta.join(' · ')));
+    var acts = el('div', 'actions');
+    fillActs(acts, it);
     d.appendChild(acts);
     [trackPicker(it, 2), trackPicker(it, 3)].forEach(function (r) { if (r) d.appendChild(r); });
     var more = el('div', 'actions');
@@ -563,7 +582,10 @@
     var forget = el('button', 'btn', 'Olvidar descartadas');
     forget.onclick = function () { localStorage.removeItem('ps.tvIgnore'); lobLog('descartadas borradas'); lobbySend({ t: 'hi' }); setTimeout(fill, 1500); };
     var copy = el('button', 'btn', 'Copiar');
-    copy.onclick = function () { try { navigator.clipboard.writeText(body.innerText); toast('Copiado'); } catch (e) {} };
+    copy.onclick = function () {
+      var done = function () { toast('Copiado'); }, fail = function () { toast('No se pudo copiar: hacé una captura'); };
+      try { navigator.clipboard.writeText(body.innerText).then(done, fail); } catch (e) { fail(); }
+    };
     box.appendChild(again); box.appendChild(forget); box.appendChild(copy);
   }
 
@@ -1308,7 +1330,7 @@
   function sendToTv(t, it, off, restart) {
     if (!t.online) { toast('Abrí Plex Sleek en la tele ' + t.name + ' y probá de nuevo.'); return false; }
     if (!tvSend(t, { c: 'play', rk: it.ratingKey, srv: SRV.id, off: off, restart: !!restart })) { toast('No hay conexión con ' + t.name + ' ahora'); return false; }
-    TVC = t; setTarget(t); toast('Abriendo en ' + t.name + '…');
+    TVC = t; t.sentAt = Date.now(); setTarget(t); toast('Abriendo en ' + t.name + '…');
     return true;
   }
   function saveTvs() {
@@ -1341,6 +1363,8 @@
     t.gone = true; clearTimeout(t.timer);
     if (t.ws) { var ws = t.ws; t.ws = null; try { ws.close(); } catch (e) {} }
     TVS = TVS.filter(function (x) { return x !== t; }); saveTvs();
+    if (TARGET_ROOM === t.room && !TVS.some(function (x) { return x.room === t.room; })) setTarget(null);
+    if (DETACHED === t.room) setDetached('');
     if (TVC === t) { TVC = null; tvBar(); }
   }
   function tvKey(t) {
@@ -1353,7 +1377,17 @@
     var ws;
     try { ws = new WebSocket(RELAY + '/ws?room=' + t.room + '&role=phone'); } catch (e) { return; }
     t.ws = ws;
-    ws.onopen = function () { t.retry = 0; remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': sala abierta'); tvSend(t, { c: 'hello' }); };
+    ws.onopen = function () {
+      t.retry = 0; t.pongAt = Date.now(); remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': sala abierta'); tvSend(t, { c: 'hello' });
+      // heartbeat: the relay answers "ping" by itself; no answer in a while means the socket died quietly (wifi change,
+      // phone asleep): close it so it reconnects
+      clearInterval(t.beat);
+      t.beat = setInterval(function () {
+        if (t.ws !== ws || ws.readyState !== 1) { clearInterval(t.beat); return; }
+        if (Date.now() - t.pongAt > 70000) { remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': sin respuesta del relay, reconectando'); clearInterval(t.beat); try { ws.close(); } catch (e) {} if (t.ws === ws) ws.onclose({ code: 4000 }); return; }
+        try { ws.send('ping'); } catch (e) {}
+      }, 25000);
+    };
     ws.onclose = function (e) {
       remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': sala cerrada (' + (e && e.code) + ')');
       if (t.ws !== ws) return;
@@ -1361,6 +1395,7 @@
       t.timer = setTimeout(function () { tvConnect(t); }, Math.min(30000, 1000 * Math.pow(2, t.retry = (t.retry || 0) + 1)));
     };
     ws.onmessage = function (ev) {
+      if (ev.data === 'pong') { t.pongAt = Date.now(); return; }
       var env;
       try { env = JSON.parse(ev.data); } catch (e) { return; }
       if (env.p) { t.online = env.p.tv > 0; remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': tele ' + (t.online ? 'presente' : 'ausente')); tvChanged(t); return; }
@@ -1370,6 +1405,7 @@
       }).then(function (plain) {
         var st = JSON.parse(new TextDecoder().decode(plain));
         if (st && st.tv !== undefined) {
+          if (st.a && t.stoppedRk && String(st.rk) === t.stoppedRk && Date.now() - (t.stoppedAt || 0) < 4000) return;
           if (!t.stAt) remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': primer estado de la tele');
           t.st = st; t.stAt = Date.now();
           if (st.now) t.skew = st.now - Date.now();
@@ -1396,6 +1432,11 @@
   // the Chromecast keeps the bar while it is playing something from here
   function tvMode() { return !NOW && tvPlaying(TVC); }
   function tvChanged(t) {
+    if (DETACHED && t && t.room === DETACHED && t.online && t.st && !t.st.a) setDetached('');
+    var dest = tvTarget();
+    // just sent something to the destination: keep the bar on it while it starts (another TV may be playing)
+    if (dest && dest.sentAt && Date.now() - dest.sentAt < 15000 && dest.online) { TVC = dest; tvBar(); return; }
+    if (dest && tvPlaying(dest)) { TVC = dest; tvBar(); return; }
     if (TVC && TVC.room === DETACHED) TVC = null;
     if (!tvPlaying(TVC)) TVC = TVS.filter(function (x) { return tvPlaying(x) && x.room !== DETACHED; })[0] || (TVC && TVC.online ? TVC : null);
     tvBar();
@@ -1475,11 +1516,41 @@
       if (LOB.ws !== ws) return;
       LOB.key = k;
       var real = LOB.ws = new WebSocket(RELAY + '/lobby?k=' + k);
-      real.onopen = function () { lobLog('lobby abierto, preguntando por teles'); real.send(JSON.stringify({ t: 'hi' })); };
+      real.onopen = function () { lobLog('lobby abierto, preguntando por teles'); real.send(JSON.stringify({ t: 'hi' })); proxyCheck(k); };
       real.onclose = function (e) { lobLog('lobby cerrado (' + (e && e.code) + ')'); if (LOB.ws === real) LOB.ws = null; };
       real.onerror = function () {};
       real.onmessage = function (ev) { var m; try { m = JSON.parse(ev.data); } catch (e) { return; } lobbyOn(m); };
     }).catch(function (e) { lobLog('no se pudo armar la clave del lobby: ' + (e && e.message)); if (LOB.ws === ws) LOB.ws = null; });
+  }
+  // iCloud Private Relay (iPhone) sends Safari out through another network, so this phone never meets the TVs of the
+  // house in the lobby. The relay says when the phone comes from one of those networks; if no TV showed up after a
+  // while, a notice explains it (once a week at most).
+  var PROXY_TIP = { checked: false };
+  function proxyCheck(k) {
+    if (PROXY_TIP.checked) return;
+    PROXY_TIP.checked = true;
+    var until = +(localStorage.getItem('ps.proxyTip') || 0);
+    if (until > Date.now()) return;
+    setTimeout(function () {
+      fetch(RELAY.replace(/^ws/, 'http') + '/lobby-info?k=' + k, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+        if (!j.proxy || (j.peers || 0) > 1 || $('newtv')) return;
+        lobLog('el relay ve este celular por un proxy (Private Relay?) y está solo en el lobby');
+        proxyNotice();
+      }).catch(function () {});
+    }, 20000);
+  }
+  function proxyNotice() {
+    var pop = popup('sheet', 'No encuentro las teles de tu casa'), box = pop.box;
+    var ios = /iPhone|iPad/.test(navigator.userAgent);
+    [ios ? 'Tu iPhone usa iCloud Private Relay: Safari sale a internet por otra red y por eso no ve las teles de la casa.'
+         : 'Este celular sale a internet por un proxy o VPN, y por eso no ve las teles de la casa.',
+     ios ? 'Para el vínculo automático: Ajustes > Wi-Fi > la (i) de tu red > desactivá "iCloud Private Relay" y recargá esta página.'
+         : 'Para el vínculo automático: desactivá el proxy o la VPN en el wifi de casa y recargá esta página.',
+     'O vinculá con el código: en la tele, Ajustes > Control desde el celular, y escanealo con la cámara.'
+    ].forEach(function (l) { box.appendChild(el('div', 'sh-line', l)); });
+    var ok = el('button', 'btn primary', 'Entendido');
+    ok.onclick = function () { localStorage.setItem('ps.proxyTip', String(Date.now() + 7 * 864e5)); pop.close(); };
+    box.appendChild(ok);
   }
   function lobbyClose() { var ws = LOB.ws; LOB.ws = null; if (ws && ws.close) try { ws.close(); } catch (e) {} }
   function lobbySend(m) { if (LOB.ws && LOB.ws.readyState === 1) LOB.ws.send(JSON.stringify(m)); }
@@ -1635,6 +1706,7 @@
     var cs = CAST.ctx && CAST.ctx.getCurrentSession();
     var dt = tvTarget();
     $('cast-btn').classList.toggle('on', !!(NOW || cs || tvMode() || (dt && dt.online)));
+    refreshActs();
   }, 1500);
   function sendPicker(it) {
     var pop = popup('sheet', it ? 'Ver en…' : 'Teles y Chromecast'), box = pop.box;
@@ -1654,17 +1726,20 @@
       list.appendChild(b);
       return b;
     }
-    var dest = tvTarget(), onTvNow = tvMode() ? TVC : null;
+    // the TV this phone is "connected" to: the chosen destination if there is one (even if another TV of the house is
+    // playing something else), otherwise the one the bar shows
+    var dest = tvTarget(), onTvNow = dest ? (tvPlaying(dest) ? dest : null) : (tvMode() ? TVC : null);
     if (dest || onTvNow) option('Este celular', onTvNow ? 'Seguir acá lo que se ve en ' + onTvNow.name : 'Ver acá en vez de en ' + dest.name, true, function () {
       setTarget(null); close();
-      // playing on a TV: stop it there and go on here from the same point
+      // playing on a TV: go on here from the same point, and only then stop it there
       if (onTvNow && onTvNow.st && onTvNow.st.rk) {
-        var rk = onTvNow.st.rk, pos = tvPos(onTvNow.st, onTvNow.stAt);
-        tvSend(onTvNow, { c: 'stop' }); onTvNow.st.a = 0; tvBar();
-        remoteLog('enviar', 'pasar de ' + onTvNow.name + ' a este celular · rk ' + rk + ' · ' + Math.round(pos / 1000) + 's');
+        var tv = onTvNow, rk = tv.st.rk, pos = tvPos(tv.st, tv.stAt);
+        if (tv.st.srv && SRV && tv.st.srv !== SRV.id) { toast(tv.name + ' reproduce algo de otro servidor: no se puede seguir acá.'); return; }
+        remoteLog('enviar', 'pasar de ' + tv.name + ' a este celular · rk ' + rk + ' · ' + Math.round(pos / 1000) + 's');
         api('/library/metadata/' + rk).then(function (mc) {
           var full = (mc.Metadata || [])[0];
           if (!full) throw new Error('no encontrado');
+          tvSend(tv, { c: 'stop' }); tv.st.a = 0; tv.stoppedRk = String(rk); tv.stoppedAt = Date.now(); tvChanged(tv);
           playHere(full, pos);
         }).catch(function (e) { toast('No se pudo seguir acá: ' + e.message); });
         return;
@@ -1673,7 +1748,8 @@
     });
     if (dest || onTvNow) option('Desconectar', onTvNow ? onTvNow.name + ' sigue reproduciendo; este celular deja de manejarla' : 'Dejar de mandar a ' + dest.name, true, function () {
       var t = onTvNow || dest;
-      setTarget(null); setDetached(t.room); close();
+      setTarget(null); close();
+      if (onTvNow) setDetached(t.room);
       remoteLog('destino', 'desconectado de ' + t.name + ' ' + t.room.slice(0, 6) + (onTvNow ? ' (sigue reproduciendo)' : ''));
       tvChanged(t);
       toast(onTvNow ? 'Desconectado: ' + t.name + ' sigue reproduciendo.' : 'Desconectado de ' + t.name + '.');
@@ -1684,6 +1760,7 @@
         t.online, function () {
           remoteLog('enviar', t.name + ' ' + t.room.slice(0, 6) + ' · online ' + !!t.online + ' · ws ' + (t.ws ? t.ws.readyState : 'no') + ' · estado ' + (t.stAt ? Math.round((Date.now() - t.stAt) / 1000) + 's' : 'nunca') + ' · item ' + (it ? it.ratingKey : 'no') + ' · ' + Date.now());
           if (!t.online) { toast('Abrí Plex Sleek en la tele ' + t.name + ' y probá de nuevo.'); return; }
+          if (it && t.room === DETACHED && tvPlaying(t)) { setTarget(t); TVC = t; close(); tvChanged(t); openCtl('tv'); return; }
           if (!it) {
             setTarget(t); close();
             if (tvPlaying(t)) { TVC = t; openCtl('tv'); }
