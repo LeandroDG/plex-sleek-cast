@@ -292,10 +292,11 @@
         });
       }, function (e) { if (my === seq) line(t('subsearch.failed', { msg: e.message })); });
     }
-    lang.onchange = run;
+    var touched = false; // a language picked before the account's answered stays
+    lang.onchange = function () { touched = true; clearTimeout(timer); run(); };
     title.oninput = function () { clearTimeout(timer); timer = setTimeout(run, 500); };
     line('Buscando…');
-    PC.subDefaultLang('es').then(function (l) { lang.value = l; run(); });
+    PC.subDefaultLang('es').then(function (l) { if (touched) return; lang.value = l; run(); });
   }
   // Plex Web's "Delete Subtitle": a track that is a separate file, after asking (the file goes from the server's disk)
   function subDeleteAsk(it, x, done) {

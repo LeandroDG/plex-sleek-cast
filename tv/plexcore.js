@@ -266,10 +266,13 @@
     // has added it (a second or two)
     function subFetch(it, s) {
       var key = it.ratingKey, had = {};
-      streams(partOf(it), 3).forEach(function (x) { had[x.id] = 1; });
       var q = { key: s.key, codec: s.codec, language: s.languageCode, hearingImpaired: s.hearingImpaired ? 1 : 0,
         forced: s.forced ? 1 : 0, providerTitle: s.providerTitle };
-      return d.send('PUT', '/library/metadata/' + key + '/subtitles', q).then(function () {
+      // the tracks as the server has them now (not as `it` had them: an earlier slow download may have landed since)
+      return api('/library/metadata/' + key).then(function (mc) {
+        streams(partOf((mc.Metadata || [])[0] || it), 3).forEach(function (x) { had[x.id] = 1; });
+        return d.send('PUT', '/library/metadata/' + key + '/subtitles', q);
+      }).then(function () {
         return new Promise(function (ok, fail) {
           var tries = 0;
           (function poll() {

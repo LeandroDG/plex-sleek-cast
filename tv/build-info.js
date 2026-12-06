@@ -1,1 +1,1 @@
-window.BUILD_INFO = {"version": "0.7.1", "platform": "vidaa"};
+window.BUILD_INFO = {"version": "0.7.2", "platform": "vidaa"};
