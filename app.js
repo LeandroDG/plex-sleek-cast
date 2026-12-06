@@ -653,12 +653,15 @@
 
   // ---------- cast ----------
   var CAST = { ctx: null, player: null, ctl: null };
+  // Plex Sleek's own Chromecast receiver (mobile/receiver/, published at .../receiver/): the app id the Google Cast
+  // developer console gives for it. Empty: the Chromecast's plain player.
+  var CAST_APP_ID = '';
   var NOW = null; // { it, session, offset, base, timer }
 
   window.__onGCastApiAvailable = function (ok) {
     if (!ok) return;
     CAST.ctx = cast.framework.CastContext.getInstance();
-    CAST.ctx.setOptions({ receiverApplicationId: chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
+    CAST.ctx.setOptions({ receiverApplicationId: CAST_APP_ID || chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
       autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED });
     CAST.player = new cast.framework.RemotePlayer();
     CAST.ctl = new cast.framework.RemotePlayerController(CAST.player);
@@ -689,7 +692,7 @@
         addMessageListener: function (ns, fn) { msg.push(fn); },
         loadMedia: function (req) {
           var mi = req.media, md = mi.metadata || {};
-          var j = { url: mi.contentId, type: mi.contentType, hls: !!mi.hlsSegmentFormat, dur: mi.duration, start: req.currentTime,
+          var j = { url: mi.contentId, type: mi.contentType, hls: !!mi.hlsSegmentFormat, dur: mi.duration, start: req.currentTime, custom: mi.customData || null,
             meta: { kind: md.kind, title: md.title, series: md.seriesTitle, season: md.season, episode: md.episode, year: md.releaseDate,
               images: (md.images || []).map(function (i) { return i.url; }) } };
           return new Promise(function (res, rej) { var id = ++reqN; pending[id] = { res: res, rej: rej }; N.load(JSON.stringify(j), id); });
@@ -734,7 +737,7 @@
       }
     };
     var ctx = {
-      setOptions: function () {},
+      setOptions: function (o) { if (o && o.receiverApplicationId && N.setReceiver) N.setReceiver(o.receiverApplicationId); },
       getCurrentSession: function () { return session; },
       // the Chromecast chosen in the picker (NCAST.want); with only one in the house, that one
       requestSession: function () {
@@ -904,6 +907,10 @@
       mi.streamType = chrome.cast.media.StreamType.BUFFERED;
       mi.duration = (it.duration || 0) / 1000;
       mi.metadata = castMetadata(it);
+      // for the Plex Sleek receiver's screens: the summary, and the shift of a converted stream (it starts at the
+      // resume point) so it shows the real position
+      mi.customData = { summary: (it.summary || '').slice(0, 600), year: it.year ? String(it.year) : '',
+        offset: mode === 'direct' ? 0 : now.offset / 1000, duration: (it.duration || 0) / 1000 };
       now.url = mi.contentId;
       var req = new chrome.cast.media.LoadRequest(mi);
       req.autoplay = true;
