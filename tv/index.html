@@ -1,38 +1,21 @@
 <!doctype html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<title>Plex</title>
-<link rel="stylesheet" href="style.css?v=16b77b1863">
-</head>
-<body>
-<div id="app">
-  <div id="screen"></div>
-  <div id="toast"></div>
-</div>
-<div id="player" class="hidden">
-  <video id="video" preload="auto"></video>
-  <div id="osd" class="hidden">
-    <div id="osd-title"></div>
-    <div id="osd-bar"><div id="osd-fill"></div></div>
-    <div id="osd-time"></div>
-  </div>
-  <div id="spinner" class="hidden"></div>
-  <div id="skip-btn" class="hidden"></div>
-  <div id="countdown" class="hidden"></div>
-  <div id="trick" class="hidden"></div>
-  <div id="pausebox" class="hidden"></div>
-  <div id="pmenu" class="hidden"></div>
-</div>
-
-<script src="build-info.js?v=3898145956"></script>
-<script src="platform.js?v=5efe01bee8"></script>
-<script src="config.js?v=da39a3ee5e"></script>
-<script src="lang-es.js?v=75c2f808e8"></script>
-<script src="lang-en.js?v=fd0919b90f"></script>
-<script src="qr.js?v=933e422bfe"></script>
-<script src="link.js?v=49d6289a84"></script>
-<script src="plexcore.js?v=1de6d293c5"></script>
-<script src="app.js?v=5332f01f33"></script>
-</body>
-</html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plex Sleek se mudó</title>
+<script>
+// Plex Sleek moved to Cloudflare. This sends the visitor there with what this browser had saved at this address
+// (sign-in, linked TVs, settings) in the link's fragment, which stays in the browser; the new page stores it.
+(function () {
+  var NEW = 'https://plex-sleek.plexsleek.workers.dev/' + (/\/tv\/?$/.test(location.pathname) ? 'tv/' : '');
+  var h = location.hash || '', keep = h.indexOf('#migrate-back') === 0 ? h.slice(13) : h, data = {};
+  try {
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (/^(ps|plexlite)\./.test(k)) data[k] = localStorage.getItem(k);
+    }
+  } catch (e) {}
+  var enc = btoa(unescape(encodeURIComponent(JSON.stringify(data))));
+  location.replace(NEW + '#migrate=' + encodeURIComponent(enc) + (keep ? '&then=' + encodeURIComponent(keep) : ''));
+})();
+</script>
+<style>body{background:#0b0b0d;color:#f2f2f2;font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0}a{color:#e5a00d}</style>
+</head><body><p>Plex Sleek se mudó a <a href="https://plex-sleek.plexsleek.workers.dev/">plex-sleek.plexsleek.workers.dev</a></p></body></html>

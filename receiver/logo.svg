@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Plex Sleek: Plex-style chevron with speed lines (same geometry as tools/make_icon.py) -->
-  <rect width="512" height="512" rx="96" fill="#151517"/>
-  <rect x="112" y="183" width="134" height="26" rx="13" fill="#876111"/>
-  <rect x="66" y="243" width="246" height="26" rx="13" fill="#e5a00d"/>
-  <rect x="112" y="303" width="134" height="26" rx="13" fill="#876111"/>
-  <polygon points="221,118 316,118 446,256 316,394 221,394 351,256" fill="#e5a00d"/>
-</svg>
