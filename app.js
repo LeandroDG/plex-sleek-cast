@@ -358,14 +358,20 @@
       ctl.onclick = function () { openCtl(onTv ? 'tv' : 'cast'); };
       acts.appendChild(ctl);
     } else {
-      var play = el('button', 'btn primary', it.viewOffset ? 'Ver desde ' + fmt(it.viewOffset) : 'Ver');
-      play.onclick = function () { playHere(it, PC.resumeAt(it)); };
+      var dest = tvTarget();
+      var play = el('button', 'btn primary', (it.viewOffset ? 'Ver desde ' + fmt(it.viewOffset) : 'Ver') + (dest ? ' en ' + dest.name : ''));
+      play.onclick = function () { var d = tvTarget(); if (d) sendToTv(d, it, PC.resumeAt(it), false); else playHere(it, PC.resumeAt(it)); };
       acts.appendChild(play);
     }
     if (it.viewOffset && !onTv && !onCast) {
       var fromStart = el('button', 'btn', 'Desde el principio');
-      fromStart.onclick = function () { playHere(it, 0); };
+      fromStart.onclick = function () { var d = tvTarget(); if (d) sendToTv(d, it, 0, true); else playHere(it, 0); };
       acts.appendChild(fromStart);
+    }
+    if (!onTv && !onCast && tvTarget()) {
+      var here = el('button', 'btn', 'Ver acá');
+      here.onclick = function () { playHere(it, PC.resumeAt(it)); };
+      acts.appendChild(here);
     }
     if (it.type === 'episode') {
       var toShow = el('button', 'btn', 'Ver la serie');
@@ -1283,6 +1289,20 @@
   var TVS = [], PAIR_SCANNED = false;
   try { TVS = JSON.parse(localStorage.getItem('ps.tvs') || '[]'); } catch (e) { TVS = []; }
   var TVC = null; // the TV whose playback the bottom bar shows
+  // the TV picked as destination (cast button with nothing open): "Ver" sends there until "Este celular" is picked
+  var TARGET_ROOM = sessionStorage.getItem('ps.target') || '';
+  function tvTarget() { var t = TVS.filter(function (x) { return x.room === TARGET_ROOM; })[0]; return t && !t.gone ? t : null; }
+  function setTarget(t) {
+    TARGET_ROOM = t ? t.room : '';
+    if (t) sessionStorage.setItem('ps.target', t.room); else sessionStorage.removeItem('ps.target');
+    remoteLog('destino', t ? t.name + ' ' + t.room.slice(0, 6) : 'este celular');
+  }
+  function sendToTv(t, it, off, restart) {
+    if (!t.online) { toast('Abrí Plex Sleek en la tele ' + t.name + ' y probá de nuevo.'); return false; }
+    if (!tvSend(t, { c: 'play', rk: it.ratingKey, srv: SRV.id, off: off, restart: !!restart })) { toast('No hay conexión con ' + t.name + ' ahora'); return false; }
+    TVC = t; setTarget(t); toast('Abriendo en ' + t.name + '…');
+    return true;
+  }
   function saveTvs() {
     localStorage.setItem('ps.tvs', JSON.stringify(TVS.map(function (t) { return { room: t.room, key: t.key, name: t.name, model: t.model || '' }; })));
   }
@@ -1603,7 +1623,8 @@
   $('cast-btn').onclick = function () { sendPicker(CUR_ITEM); };
   setInterval(function () {
     var cs = CAST.ctx && CAST.ctx.getCurrentSession();
-    $('cast-btn').classList.toggle('on', !!(NOW || cs || tvMode()));
+    var dt = tvTarget();
+    $('cast-btn').classList.toggle('on', !!(NOW || cs || tvMode() || (dt && dt.online)));
   }, 1500);
   function sendPicker(it) {
     var pop = popup('sheet', it ? 'Ver en…' : 'Teles y Chromecast'), box = pop.box;
@@ -1623,20 +1644,22 @@
       list.appendChild(b);
       return b;
     }
+    var dest = tvTarget();
+    if (dest) option('Este celular', 'Ver acá en vez de en ' + dest.name, true, function () {
+      setTarget(null); close(); toast('Listo: se ve en este celular.'); if (CUR_ITEM) render();
+    });
     TVS.forEach(function (t) {
-      option(t.name, (t.model ? t.model + '\n' : '') + (t.online ? (tvPlaying(t) ? 'Plex Sleek abierto · reproduciendo ' + (t.st.title || '') : 'Plex Sleek abierto') : 'App cerrada: abrila en la tele'),
+      option(t.name + (dest === t ? ' ✓' : ''), (t.model ? t.model + '\n' : '') + (t.online ? (tvPlaying(t) ? 'Plex Sleek abierto · reproduciendo ' + (t.st.title || '') : 'Plex Sleek abierto') : 'App cerrada: abrila en la tele'),
         t.online, function () {
           remoteLog('enviar', t.name + ' ' + t.room.slice(0, 6) + ' · online ' + !!t.online + ' · ws ' + (t.ws ? t.ws.readyState : 'no') + ' · estado ' + (t.stAt ? Math.round((Date.now() - t.stAt) / 1000) + 's' : 'nunca') + ' · item ' + (it ? it.ratingKey : 'no') + ' · ' + Date.now());
           if (!t.online) { toast('Abrí Plex Sleek en la tele ' + t.name + ' y probá de nuevo.'); return; }
           if (!it) {
-            if (tvPlaying(t)) { TVC = t; close(); openCtl('tv'); }
-            else toast(t.name + ' está lista: elegí qué ver y mandalo con este botón.');
+            setTarget(t); close();
+            if (tvPlaying(t)) { TVC = t; openCtl('tv'); }
+            else toast('Conectado a ' + t.name + ': lo que elijas se va a ver ahí.');
             return;
           }
-          if (!tvSend(t, { c: 'play', rk: it.ratingKey, srv: SRV.id, off: offset(), restart: !!(fromStart && fromStart.checked) })) {
-            toast('No hay conexión con ' + t.name + ' ahora'); return;
-          }
-          TVC = t; close(); toast('Abriendo en ' + t.name + '…');
+          if (sendToTv(t, it, offset(), fromStart && fromStart.checked)) close();
         });
     });
     var cs = CAST.ctx && CAST.ctx.getCurrentSession(), dev = cs && cs.getCastDevice && cs.getCastDevice();
