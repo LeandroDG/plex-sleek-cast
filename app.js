@@ -1292,7 +1292,14 @@
   // the TV picked as destination (cast button with nothing open): "Ver" sends there until "Este celular" is picked
   var TARGET_ROOM = sessionStorage.getItem('ps.target') || '';
   function tvTarget() { var t = TVS.filter(function (x) { return x.room === TARGET_ROOM; })[0]; return t && !t.gone ? t : null; }
+  // a TV let go with "Desconectar" keeps playing, but this phone stops showing and controlling it until it's picked again
+  var DETACHED = sessionStorage.getItem('ps.detached') || '';
+  function setDetached(room) {
+    DETACHED = room || '';
+    if (DETACHED) sessionStorage.setItem('ps.detached', DETACHED); else sessionStorage.removeItem('ps.detached');
+  }
   function setTarget(t) {
+    if (t) setDetached('');
     TARGET_ROOM = t ? t.room : '';
     if (t) sessionStorage.setItem('ps.target', t.room); else sessionStorage.removeItem('ps.target');
     remoteLog('destino', t ? t.name + ' ' + t.room.slice(0, 6) : 'este celular');
@@ -1388,7 +1395,8 @@
   // the Chromecast keeps the bar while it is playing something from here
   function tvMode() { return !NOW && tvPlaying(TVC); }
   function tvChanged(t) {
-    if (!tvPlaying(TVC)) TVC = TVS.filter(tvPlaying)[0] || (TVC && TVC.online ? TVC : null);
+    if (TVC && TVC.room === DETACHED) TVC = null;
+    if (!tvPlaying(TVC)) TVC = TVS.filter(function (x) { return tvPlaying(x) && x.room !== DETACHED; })[0] || (TVC && TVC.online ? TVC : null);
     tvBar();
   }
   function tvPos(st, at) { return Math.min(st.dur || Infinity, (st.pos || 0) + (st.paused || st.ended ? 0 : (Date.now() - at) * (st.speed || 1))); }
@@ -1660,6 +1668,14 @@
         return;
       }
       toast('Listo: se ve en este celular.'); if (CUR_ITEM) render();
+    });
+    if (dest || onTvNow) option('Desconectar', onTvNow ? onTvNow.name + ' sigue reproduciendo; este celular deja de manejarla' : 'Dejar de mandar a ' + dest.name, true, function () {
+      var t = onTvNow || dest;
+      setTarget(null); setDetached(t.room); close();
+      remoteLog('destino', 'desconectado de ' + t.name + ' ' + t.room.slice(0, 6) + (onTvNow ? ' (sigue reproduciendo)' : ''));
+      tvChanged(t);
+      toast(onTvNow ? 'Desconectado: ' + t.name + ' sigue reproduciendo.' : 'Desconectado de ' + t.name + '.');
+      if (CUR_ITEM) render();
     });
     TVS.forEach(function (t) {
       option(t.name + (dest === t ? ' ✓' : ''), (t.model ? t.model + '\n' : '') + (t.online ? (tvPlaying(t) ? 'Plex Sleek abierto · reproduciendo ' + (t.st.title || '') : 'Plex Sleek abierto') : 'App cerrada: abrila en la tele'),
