@@ -99,14 +99,33 @@
     }).catch(function () { return false; });
   }
 
-  // Chromecast and an https page both need an https server address: the plex.direct connections, local ones first.
+  // Chromecast and an https page both need an https server address: the plex.direct connections, home ones first.
+  // Each one keeps whether it is the home (local) or the public address.
   function serverCands(res) {
     var conns = res.connections || [], out = [];
-    function add(u) { if (u && out.indexOf(u) < 0) out.push(u); }
-    conns.forEach(function (c) { if (c.local && !c.relay && c.protocol === 'https') add(c.uri); });
-    conns.forEach(function (c) { if (!c.local && !c.relay && c.protocol === 'https') add(c.uri); });
-    if (location.protocol === 'http:') conns.forEach(function (c) { if (c.local && !c.relay) add('http://' + c.address + ':' + c.port); });
+    function add(u, local) { if (u && !out.some(function (c) { return c.uri === u; })) out.push({ uri: u, local: local }); }
+    conns.forEach(function (c) { if (c.local && !c.relay && c.protocol === 'https') add(c.uri, true); });
+    conns.forEach(function (c) { if (!c.local && !c.relay && c.protocol === 'https') add(c.uri, false); });
+    if (location.protocol === 'http:') conns.forEach(function (c) { if (c.local && !c.relay) add('http://' + c.address + ':' + c.port, true); });
     return out;
+  }
+  // Every address at once; a home one wins whenever it answers, the public one is taken only when no home address
+  // answered within 1.5 s of it (out of the house the home ones never answer).
+  function pickConn(cands, token) {
+    return new Promise(function (resolve, reject) {
+      var left = cands.length, remote = null, wait = null, done = false;
+      function finish(c) { if (!done) { done = true; clearTimeout(wait); resolve(c); } }
+      function failed() { if (--left <= 0 && !done) { if (remote) finish(remote); else { done = true; reject(new Error('no responde')); } } }
+      if (!left) return reject(new Error('sin direcciones'));
+      cands.forEach(function (c) {
+        withTimeout(fetch(c.uri + '/identity?X-Plex-Token=' + encodeURIComponent(token || ''), { headers: { Accept: 'application/json' } }), 5000).then(function (r) {
+          if (!r.ok) throw new Error(r.status);
+          if (c.local) return finish(c);
+          if (!remote) { remote = c; wait = setTimeout(function () { finish(remote); }, 1500); }
+          failed();
+        }).catch(failed);
+      });
+    });
   }
   function findServer() {
     return ptv('https://clients.plex.tv/api/v2/resources?includeHttps=1', 'GET', USER_TOKEN).then(function (list) {
@@ -114,14 +133,12 @@
       servers.sort(function (a, b) { return (b.owned ? 1 : 0) - (a.owned ? 1 : 0); });
       // Servers advertise addresses that never answer (Docker bridge IPs), so every address of a server is tried at
       // once and the first one to answer wins; servers are tried one after another, the user's own first.
+      // with the token the server answers with CORS for this page; without it, only for app.plex.tv
       function probe(res) {
-        return Promise.any(serverCands(res).map(function (base) {
-          // with the token the server answers with CORS for this page; without it, only for app.plex.tv
-          return withTimeout(fetch(base + '/identity?X-Plex-Token=' + encodeURIComponent(res.accessToken || ''), { headers: { Accept: 'application/json' } }), 5000).then(function (r) {
-            if (!r.ok) throw new Error(r.status);
-            return { base: base, token: res.accessToken, name: res.name, id: res.clientIdentifier, owned: !!res.owned };
-          });
-        }));
+        var cands = serverCands(res);
+        return pickConn(cands, res.accessToken).then(function (c) {
+          return { base: c.uri, local: c.local, conns: cands, token: res.accessToken, name: res.name, id: res.clientIdentifier, owned: !!res.owned };
+        });
       }
       function next(i) {
         if (i >= servers.length) throw new Error('ningún servidor responde');
@@ -1197,10 +1214,17 @@
     return HEVC_TYPES.some(function (t) { return v.canPlayType(t); }) || mseTakes(HEVC_TYPES);
   }
   // the subtitle can go as text: none chosen, or a separate srt/vtt file the server hands out as it is
-  function subAsText(it) {
+  // the text file to show for the chosen subtitle: the chosen one when it is a separate file; for one inside the video
+  // file, a separate file of the same language (Bazarr extracts the embedded ones of the wanted languages), the same
+  // kind (SDH or not) when there is one
+  function textSub(it) {
     var sub = subChosen(it);
-    return !sub || (!!sub.key && /^(srt|vtt|webvtt)$/i.test(sub.codec || ''));
+    function isText(x) { return !!x.key && /^(srt|vtt|webvtt)$/i.test(x.codec || ''); }
+    if (!sub || isText(sub)) return sub;
+    var same = subStreams(it).filter(function (x) { return x !== sub && isText(x) && x.languageCode === sub.languageCode; });
+    return same.filter(function (x) { return !!x.hearingImpaired === !!sub.hearingImpaired; })[0] || same[0] || null;
   }
+  function subAsText(it) { return !subChosen(it) || !!textSub(it); }
   function hereModes(it) {
     var m = (it.Media || [])[0] || {}, v = document.createElement('video'), vc = (m.videoCodec || '').toLowerCase();
     var ok = /^(mp4|m4v|mov)$/.test(m.container || '') && vc === 'h264' && /^(aac|mp3)$/.test(m.audioCodec || '') &&
@@ -1222,8 +1246,8 @@
     return 'WEBVTT\n\n' + txt.replace(/\r/g, '').replace(/^\uFEFF/, '').replace(/(\d\d:\d\d:\d\d),(\d\d\d)/g, '$1.$2').replace(/^\d+\n(?=\d\d:)/gm, '');
   }
   function hereSubs(h) {
-    var sub = subChosen(h.it);
-    if (!sub || !sub.key) return;
+    var sub = textSub(h.it);
+    if (!sub) return;
     fetch(url(sub.key)).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).then(function (txt) {
       if (HERE !== h) return;
       var vtt = /^\s*WEBVTT/.test(txt) ? txt : srtToVtt(txt);
@@ -1922,6 +1946,20 @@
   window.addEventListener('appinstalled', function () { INSTALL = null; remoteLog('diagnostico', 'instalada como app'); });
   if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(function () {});
 
+  // On every open: the saved addresses again (no plex.tv call), so the phone moves to the home address when it is home
+  // and to the public one when it is out, without waiting for a request to fail. Never in the middle of playback.
+  function recheckConn() {
+    var srv = SRV;
+    if (!srv) return;
+    // saved by an older version, without the list of addresses: look them up once
+    if (!srv.conns || !srv.conns.length) { if (USER_TOKEN) findServer().catch(function () {}); return; }
+    pickConn(srv.conns, srv.token).then(function (c) {
+      if (SRV !== srv || c.uri === srv.base || HERE || NOW) return;
+      srv.base = c.uri; srv.local = c.local;
+      localStorage.setItem('ps.server', JSON.stringify(srv));
+    }).catch(function () {});
+  }
+
   // ---------- start ----------
   function boot() {
     finishLogin().then(function () {
@@ -1929,7 +1967,7 @@
         setTitle('Plex Sleek', false);
         return message('Iniciá sesión con tu cuenta de Plex para ver tu biblioteca y castearla a la tele.', 'Iniciar sesión', startLogin);
       }
-      if (SRV) return render();
+      if (SRV) { render(); recheckConn(); return; }
       message('Buscando tu servidor de Plex…');
       return findServer().then(render).catch(function (e) {
         message('No se encontró el servidor: ' + e.message, 'Reintentar', boot);
