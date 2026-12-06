@@ -1,4 +1,5 @@
-:root { --bg: #0b0b0d; --card: #1b1b1f; --fg: #f2f2f2; --dim: #9a9aa2; --acc: #e5a00d; }
+/* same colours as the TV app (core/style.css) */
+:root { --bg: #0b0b0d; --card: #1c1c21; --raised: #26262c; --fg: #f2f2f2; --dim: #9a9aa2; --acc: #e5a00d; --err: #ff6b5e; --ok: #2e9d4f; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, Roboto, sans-serif; }
 /* no visible scrollbars anywhere: lists scroll by touch */
@@ -13,6 +14,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 #title { flex: 1; margin: 0 6px; font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icon { width: 44px; height: 44px; font-size: 24px; border-radius: 50%; }
 .icon:active { background: rgba(255,255,255,.1); }
+.icon { display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.icon svg { width: 24px; height: 24px; display: block; }
+#here .h-bar .icon svg, #r-row .icon svg { width: 22px; height: 22px; }
+#r-row .big svg, #ctl .c-btns .big svg { width: 28px; height: 28px; }
+.pop-x svg { width: 20px; height: 20px; }
 #back { font-size: 34px; line-height: 0; }
 #cast-btn { display: flex; align-items: center; justify-content: center; }
 #cast-btn.on { color: var(--acc); }
@@ -29,6 +35,7 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 .card.wide { width: 220px; }
 .card .img { position: relative; aspect-ratio: 2 / 3; border-radius: 6px; background: var(--card) center/cover; overflow: hidden; }
 .card.wide .img { aspect-ratio: 16 / 9; }
+.card .ptrack { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0,0,0,.55); }
 .card .prog { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--acc); }
 .card .t { margin-top: 5px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .s { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -51,7 +58,7 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 .ep .s { font-size: 12px; color: var(--dim); }
 .seasons { display: flex; gap: 8px; overflow-x: auto; padding: 4px 14px 8px; }
 .seasons .btn { flex: 0 0 auto; padding: 8px 14px; }
-.seasons .btn.on { background: var(--fg); color: #111; }
+.seasons .btn.on { color: var(--acc); }
 
 .center { padding: 48px 24px; text-align: center; color: var(--dim); }
 .center .btn { margin-top: 16px; }
@@ -74,16 +81,16 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 #r-row .big { width: 48px; height: 48px; font-size: 18px; background: var(--fg); color: #111; }
 
 #toast { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 9; max-width: 90%;
-  padding: 10px 16px; border-radius: 20px; background: #2a2a30; font-size: 14px; }
+  padding: 10px 16px; border-radius: 8px; background: var(--raised); font-size: 14px; }
 
 /* the bar driving a TV: previous / next episode instead of the poster */
 #r-prev, #r-next { display: none; }
-#remote.tv #r-prev, #remote.tv #r-next { display: block; }
+#remote.tv #r-prev, #remote.tv #r-next { display: inline-flex; }
 #remote.tv #r-art { display: none; }
 #r-row .icon:disabled { opacity: .3; }
 .btn.off { opacity: .55; }
 .tvrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px auto; max-width: 420px; text-align: left; }
-#cast-err { position: fixed; left: 12px; right: 12px; bottom: 24px; z-index: 10; background: #222228; border-radius: 10px; padding: 18px;
+#cast-err { position: fixed; left: 12px; right: 12px; bottom: 24px; z-index: 10; background: var(--raised); border-radius: 10px; padding: 18px;
   box-shadow: 0 8px 30px rgba(0,0,0,.6); max-height: 70vh; overflow: auto; }
 #cast-err h3 { margin: 0 0 6px; font-size: 17px; }
 #cast-err .ce-line { margin: 10px 0; font-size: 14px; line-height: 1.4; }
@@ -95,9 +102,9 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 .subs { display: flex; align-items: center; gap: 10px; margin: 14px 0 4px; color: var(--dim); font-size: 14px; }
 .subs select { flex: 1; max-width: 280px; padding: 9px 10px; border-radius: 6px; background: var(--card); color: var(--fg); border: 0; font: inherit; }
 /* casting: previous / next episode when there are any */
-#remote.nav #r-prev, #remote.nav #r-next { display: block; }
+#remote.nav #r-prev, #remote.nav #r-next { display: inline-flex; }
 #remote.nav #r-art { display: none; }
-#sheet, #upnext { position: fixed; left: 12px; right: 12px; bottom: 24px; z-index: 10; background: #222228; border-radius: 10px; padding: 18px;
+#sheet, #upnext { position: fixed; left: 12px; right: 12px; bottom: 24px; z-index: 10; background: var(--raised); border-radius: 10px; padding: 18px;
   box-shadow: 0 8px 30px rgba(0,0,0,.6); max-height: 75vh; overflow: auto; }
 #sheet h3 { margin: 0 0 8px; font-size: 17px; }
 #sheet .sh-line { margin: 6px 0; font-size: 14px; line-height: 1.4; word-break: break-word; min-height: 6px; }
@@ -108,17 +115,16 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 #here { position: fixed; }
 .h-pause { position: absolute; left: 0; right: 0; top: 56px; bottom: 72px; padding: 24px 20px; overflow: auto;
   background: linear-gradient(180deg, rgba(0,0,0,.88), rgba(0,0,0,.6)); }
-.h-pause .hp-k { color: var(--dim); font-size: 14px; }
+.h-pause .hp-k { color: var(--acc); font-size: 14px; font-weight: 600; }
 .h-pause .hp-t { font-size: 22px; font-weight: 700; margin: 4px 0; }
 .h-pause .hp-s { color: var(--dim); font-size: 14px; margin-bottom: 12px; }
 .h-pause .hp-sum { font-size: 14px; line-height: 1.45; color: #ddd; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .h-pause .actions { margin-top: 16px; }
 .h-pause .hp-next { margin-top: 14px; color: var(--dim); font-size: 13px; }
 .send-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 12px; }
-.send-opt { text-align: left; padding: 12px 14px; border-radius: 8px; background: #2c2c34; }
+.send-opt { text-align: left; padding: 12px 14px; border-radius: 6px; background: #313138; }
 .send-opt.off { opacity: .55; }
-.send-opt.on { outline: 2px solid var(--acc); }
-.h-gear { display: inline-flex; align-items: center; justify-content: center; }
+.send-opt.on .so-n { color: var(--acc); }
 .send-opt .so-n { font-weight: 600; font-size: 15px; }
 .send-opt .so-s { color: var(--dim); font-size: 13px; margin-top: 2px; white-space: pre-line; }
 #sheet .meta { color: var(--dim); font-size: 13px; margin-bottom: 10px; }
@@ -158,7 +164,7 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 .link-btn { display: block; margin: 4px auto 0; padding: 10px; color: var(--dim); font-size: 14px; background: none; }
 
 /* a TV at home this phone doesn't have yet */
-#newtv { position: fixed; left: 12px; right: 12px; bottom: 96px; z-index: 9; background: #222228; border-radius: 10px; padding: 14px 14px 14px 16px;
+#newtv { position: fixed; left: 12px; right: 12px; bottom: 96px; z-index: 9; background: var(--raised); border-radius: 10px; padding: 14px 14px 14px 16px;
   display: flex; align-items: center; gap: 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); }
 #newtv .nt-t { flex: 1; display: flex; flex-direction: column; gap: 2px; padding-right: 28px; }
 #newtv .nt-t span { color: var(--dim); font-size: 13px; }
@@ -166,3 +172,10 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 #newtv .btn { margin-right: 22px; }
 #newtv .nt-t .nt-m { color: var(--fg, #ddd); font-size: 13px; }
 .code-in { display: block; width: 100%; box-sizing: border-box; margin: 12px 0; padding: 12px; font-size: 24px; letter-spacing: 6px; text-align: center; text-transform: uppercase; background: #111; color: var(--fg, #fff); border: 1px solid #444; border-radius: 8px; }
+
+/* loading (an empty view or grid while it fetches): the same accent ring as the TV */
+@keyframes spin { to { transform: rotate(360deg); } }
+/* the unwatched count on a show's poster, as on the TV */
+.card .badge { position: absolute; top: 6px; right: 6px; min-width: 22px; padding: 1px 6px; border-radius: 6px; background: var(--acc); color: #111; font-size: 12px; font-weight: 700; text-align: center; }
+#view:empty::before, .grid:empty::before { content: ''; display: block; width: 36px; height: 36px; margin: 64px auto; border: 4px solid rgba(255,255,255,.15); border-top-color: var(--acc); border-radius: 50%; animation: spin 0.9s linear infinite; }
+.grid:empty { display: block; }

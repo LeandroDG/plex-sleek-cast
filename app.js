@@ -23,6 +23,37 @@
     if (text !== undefined && text !== null) n.textContent = text;
     return n;
   }
+  // one icon set (inline SVG, Material shapes): text glyphs turn into colour emoji or boxes on some phones
+  var ICON = {
+    play: 'M8 5v14l11-7z',
+    pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
+    stop: 'M6 6h12v12H6z',
+    prev: 'M6 6h2v12H6zm3.5 6l8.5 6V6z',
+    next: 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z',
+    info: 'M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z',
+    search: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+    close: 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
+    left: 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z',
+    right: 'M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
+    down: 'M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z',
+    back10: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
+    fwd30: 'M12 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8z',
+    gear: 'M19.14 12.94a7.5 7.5 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.3 7.3 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.5 7.5 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.12.22.38.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.48 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z'
+  };
+  var ICON_TEXT = { back10: '10', fwd30: '30' };
+  function icon(name) {
+    var txt = ICON_TEXT[name] ? '<text x="12" y="16.2" text-anchor="middle" font-size="6.5" font-weight="700" fill="currentColor">' + ICON_TEXT[name] + '</text>' : '';
+    return '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="' + ICON[name] + '"/>' + txt + '</svg>';
+  }
+  function iconBtn(name, label, cls) {
+    var b = el('button', 'icon' + (cls ? ' ' + cls : '')); b.innerHTML = icon(name);
+    if (label) b.setAttribute('aria-label', label);
+    return b;
+  }
+  // <button data-icon="name"> in index.html and in markup built as text
+  function fillIcons(node) {
+    Array.prototype.forEach.call((node || document).querySelectorAll('[data-icon]'), function (b) { b.innerHTML = icon(b.getAttribute('data-icon')); });
+  }
   function toast(msg) {
     var t = $('toast'); t.textContent = msg; t.classList.remove('hidden');
     clearTimeout(toast.timer); toast.timer = setTimeout(function () { t.classList.add('hidden'); }, 3500);
@@ -243,7 +274,7 @@
   // A popup over a dimmed page: closed with its X or a tap outside it
   function popup(id, title) {
     closePop(id);
-    var bg = el('div', 'pop-bg'), box = el('div'), x = el('button', 'icon pop-x', '✕');
+    var bg = el('div', 'pop-bg'), box = el('div'), x = iconBtn('close', 'Cerrar', 'pop-x');
     box.id = id; x.setAttribute('aria-label', 'Cerrar');
     box.appendChild(x); box.appendChild(el('h3', null, title));
     bg.appendChild(box); document.body.appendChild(bg);
@@ -279,8 +310,8 @@
     view.appendChild(box);
   }
   function itemSub(it) {
-    if (it.type === 'episode') return 'T' + it.parentIndex + ' E' + it.index + ' · ' + it.title;
-    if (it.type === 'season') return it.leafCount ? it.leafCount + ' episodios' : '';
+    if (it.type === 'episode') return 'T' + it.parentIndex + ' · E' + it.index + ' · ' + it.title;
+    if (it.type === 'season') return it.leafCount ? it.leafCount + ' capítulos' : '';
     return it.year ? String(it.year) : '';
   }
   function card(it, wide) {
@@ -288,7 +319,9 @@
     var i = el('div', 'img');
     var art = wide ? (it.type === 'episode' ? (it.thumb || it.grandparentArt) : (it.art || it.thumb)) : (it.grandparentThumb && it.type === 'episode' ? it.grandparentThumb : it.thumb);
     if (art) i.style.backgroundImage = 'url("' + img(art, wide ? 440 : 240, wide ? 248 : 360) + '")';
-    if (it.viewOffset && it.duration) { var p = el('div', 'prog'); p.style.width = (it.viewOffset / it.duration * 100) + '%'; i.appendChild(p); }
+    if (it.viewOffset && it.duration) { i.appendChild(el('div', 'ptrack')); var p = el('div', 'prog'); p.style.width = (it.viewOffset / it.duration * 100) + '%'; i.appendChild(p); }
+    var unseen = it.type === 'show' || it.type === 'season' ? (it.leafCount || 0) - (it.viewedLeafCount || 0) : 0;
+    if (unseen > 0) i.appendChild(el('div', 'badge', String(unseen)));
     c.appendChild(i);
     c.appendChild(el('div', 't', it.type === 'episode' ? it.grandparentTitle : it.title));
     c.appendChild(el('div', 's', itemSub(it)));
@@ -337,10 +370,11 @@
         if (mySeq !== route.seq) return;
         total = mc.totalSize !== undefined ? mc.totalSize : (mc.size || 0) + start;
         (mc.Metadata || []).forEach(function (it) { grid.appendChild(card(it)); });
+        if (!start && !(mc.Metadata || []).length) message('No hay nada acá.');
         start += (mc.Metadata || []).length || 60;
         loading = false;
         if (document.body.scrollHeight < innerHeight * 2) more();
-      }).catch(function () { loading = false; });
+      }).catch(function (e) { loading = false; if (!start && mySeq === route.seq) message('No se pudo cargar: ' + e.message); });
     }
     route.onScroll = function () { if (innerHeight + scrollY > document.body.scrollHeight - 800) more(); };
     more();
@@ -404,7 +438,7 @@
       acts.appendChild(ctl);
     } else {
       var dest = tvTarget();
-      var play = el('button', 'btn primary', (it.viewOffset ? 'Ver desde ' + fmt(it.viewOffset) : 'Ver') + (dest ? ' en ' + dest.name : ''));
+      var play = el('button', 'btn primary', (it.viewOffset ? 'Seguir desde ' + fmt(it.viewOffset) : 'Ver') + (dest ? ' en ' + dest.name : ''));
       play.onclick = function () { var d = tvTarget(); if (d) sendToTv(d, it, PC.resumeAt(it), false); else playHere(it, PC.resumeAt(it)); };
       acts.appendChild(play);
     }
@@ -440,7 +474,7 @@
     var d = el('div', 'detail');
     d.appendChild(el('h3', null, it.type === 'episode' ? it.title : it.title));
     var meta = [];
-    if (it.type === 'episode') meta.push('T' + it.parentIndex + ' E' + it.index);
+    if (it.type === 'episode') meta.push('T' + it.parentIndex + ' · E' + it.index);
     if (it.year) meta.push(it.year);
     if (it.duration) meta.push(Math.round(it.duration / 60000) + ' min');
     if (it.contentRating) meta.push(it.contentRating);
@@ -510,9 +544,9 @@
         var row = el('button', 'ep');
         var i = el('div', 'img');
         if (ep.thumb) i.style.backgroundImage = 'url("' + img(ep.thumb, 264, 148) + '")';
-        if (ep.viewOffset && ep.duration) { var p = el('div', 'prog'); p.style.width = (ep.viewOffset / ep.duration * 100) + '%'; i.appendChild(p); }
+        if (ep.viewOffset && ep.duration) { i.appendChild(el('div', 'ptrack')); var p = el('div', 'prog'); p.style.width = (ep.viewOffset / ep.duration * 100) + '%'; i.appendChild(p); }
         var txt = el('div', 'txt');
-        txt.appendChild(el('div', 't', ep.index + '. ' + ep.title + (ep.viewCount ? '  ✓' : '')));
+        txt.appendChild(el('div', 't', (ep.viewCount ? '✓ ' : '') + ep.index + '. ' + ep.title));
         txt.appendChild(el('div', 's', ep.duration ? Math.round(ep.duration / 60000) + ' min' : ''));
         row.appendChild(i); row.appendChild(txt);
         row.onclick = function () { go('#/item/' + ep.ratingKey); };
@@ -539,6 +573,7 @@
   }
   window.addEventListener('hashchange', function () { takePair(); if (SRV) render(); });
   window.addEventListener('scroll', function () { if (route.onScroll) route.onScroll(); }, { passive: true });
+  fillIcons();
   $('back').onclick = function () { history.back(); };
   $('search-btn').onclick = function () { go('#/search'); };
   // account: which server it is using, look for it again, or sign out (forgets the token and the server on this phone)
@@ -553,12 +588,12 @@
   }
   $('acct-btn').onclick = function () { if (USER_TOKEN && SRV) go('#/account'); };
   function account() {
-    setTitle('Cuenta', true);
+    setTitle('Ajustes', true);
     clear();
     var box = el('div', 'center', SRV ? 'Servidor: ' + SRV.name : 'Sin servidor elegido');
     var again = el('button', 'btn', 'Buscar servidor de nuevo');
     again.onclick = function () { localStorage.removeItem('ps.server'); SRV = null; history.replaceState(null, '', location.pathname); boot(); };
-    var out = el('button', 'btn primary', 'Cerrar sesión');
+    var out = el('button', 'btn', 'Cerrar sesión');
     out.onclick = function () { if (confirm('¿Cerrar sesión de Plex en este celular?')) signOut(); };
     box.appendChild(el('br')); box.appendChild(again); box.appendChild(el('br')); box.appendChild(el('br')); box.appendChild(out);
     view.appendChild(box);
@@ -1030,7 +1065,7 @@
     var it = NOW.it;
     $('remote').classList.remove('hidden', 'tv');
     $('r-title').textContent = it.type === 'episode' ? it.grandparentTitle : it.title;
-    $('r-sub').textContent = it.type === 'episode' ? 'T' + it.parentIndex + ' E' + it.index + ' · ' + it.title : (it.year || '');
+    $('r-sub').textContent = it.type === 'episode' ? 'T' + it.parentIndex + ' · E' + it.index + ' · ' + it.title : (it.year || '');
     var poster = it.type === 'episode' ? (it.grandparentThumb || it.thumb) : it.thumb;
     $('r-art').style.backgroundImage = poster ? 'url("' + img(poster, 80, 120) + '")' : '';
     $('r-time').textContent = 'Cargando…';
@@ -1045,7 +1080,7 @@
   var seeking = false;
   function updateRemote() {
     var p = CAST.player, d = NOW ? (NOW.it.duration || 0) : p.duration * 1000, pos = NOW ? nowPos() : p.currentTime * 1000;
-    $('r-play').innerHTML = p.isPaused ? '&#9654;' : '&#10074;&#10074;';
+    $('r-play').innerHTML = icon(p.isPaused ? 'play' : 'pause');
     $('r-play').setAttribute('aria-label', p.isPaused ? 'Reproducir' : 'Pausa');
     if (!seeking && d) $('r-seek').value = Math.round(pos / d * 1000);
     if (p.isMediaLoaded) $('r-time').textContent = fmt(pos) + ' / ' + fmt(d);
@@ -1173,13 +1208,14 @@
     if (!ctlSource()) return;
     var old = $('ctl'); if (old) old.remove();
     var box = el('div'); box.id = 'ctl';
-    box.innerHTML = '<div class="c-top"><button class="icon c-x" aria-label="Cerrar">&#8964;</button><div class="c-where"></div></div>' +
+    box.innerHTML = '<div class="c-top"><button class="icon c-x" aria-label="Cerrar" data-icon="down"></button><div class="c-where"></div></div>' +
       '<div class="c-art"></div><div class="c-title"></div><div class="c-sub"></div>' +
       '<input class="c-seek" type="range" min="0" max="1000" value="0"><div class="c-time"></div>' +
-      '<div class="c-btns"><button class="icon" data-a="prev" aria-label="Anterior">&#9198;</button><button class="icon" data-a="back" aria-label="Atrás 10 segundos">&#8634;</button>' +
-      '<button class="icon big" data-a="play" aria-label="Pausa">&#10074;&#10074;</button><button class="icon" data-a="fwd" aria-label="Adelante 30 segundos">&#8635;</button>' +
-      '<button class="icon" data-a="next" aria-label="Siguiente">&#9197;</button><button class="icon" data-a="stop" aria-label="Detener">&#9632;</button></div>' +
+      '<div class="c-btns"><button class="icon" data-a="prev" aria-label="Anterior" data-icon="prev"></button><button class="icon" data-a="back" aria-label="Atrás 10 segundos" data-icon="back10"></button>' +
+      '<button class="icon big" data-a="play" aria-label="Pausa" data-icon="pause"></button><button class="icon" data-a="fwd" aria-label="Adelante 30 segundos" data-icon="fwd30"></button>' +
+      '<button class="icon" data-a="next" aria-label="Siguiente" data-icon="next"></button><button class="icon" data-a="stop" aria-label="Detener" data-icon="stop"></button></div>' +
       '<div class="c-opts"></div><div class="c-how"></div>';
+    fillIcons(box);
     document.body.appendChild(box);
     CTL.open = true; CTL.key = '';
     box.querySelector('.c-x').onclick = closeCtl;
@@ -1218,7 +1254,7 @@
       var it = NOW.it, p = CAST.player || {}, cs = CAST.ctx && CAST.ctx.getCurrentSession(), dev = cs && cs.getCastDevice && cs.getCastDevice();
       q('.c-where').textContent = 'Chromecast' + (dev ? ': ' + dev.friendlyName : '');
       title = it.type === 'episode' ? it.grandparentTitle : it.title;
-      sub = it.type === 'episode' ? 'T' + it.parentIndex + ' E' + it.index + ' · ' + it.title : (it.year || '');
+      sub = it.type === 'episode' ? 'T' + it.parentIndex + ' · E' + it.index + ' · ' + it.title : (it.year || '');
       thumb = it.type === 'episode' ? (it.grandparentThumb || it.thumb) : it.thumb;
       paused = p.isPaused; pos = nowPos(); prev = NOW.nb && NOW.nb.prev; next = NOW.nb && NOW.nb.next;
     }
@@ -1227,7 +1263,7 @@
     var art = thumb ? 'url("' + img(thumb, 400, 600) + '")' : '';
     if (q('.c-art')._art !== art) { q('.c-art').style.backgroundImage = art; q('.c-art')._art = art; }
     var playB = q('[data-a="play"]');
-    playB.innerHTML = paused ? '&#9654;' : '&#10074;&#10074;';
+    playB.innerHTML = icon(paused ? 'play' : 'pause');
     q('[data-a="prev"]').disabled = !prev; q('[data-a="next"]').disabled = !next;
     if (!CTL.seeking) { if (dur) q('.c-seek').value = Math.round(pos / dur * 1000); q('.c-time').textContent = fmt(pos) + ' / ' + fmt(dur); }
     // the options only get rebuilt when they change, so a list being used stays open
@@ -1255,7 +1291,7 @@
         sel.onchange = function () { o.pick(+sel.value); };
         row.appendChild(sel);
       } else {
-        var l = el('button', 'icon', '\u25C0'), v = el('span', 'co-v', o.value), r = el('button', 'icon', '\u25B6');
+        var l = iconBtn('left', 'Menos'), v = el('span', 'co-v', o.value), r = iconBtn('right', 'Más');
         l.onclick = function () { o.change(-1); }; r.onclick = function () { o.change(1); };
         row.appendChild(l); row.appendChild(v); row.appendChild(r);
       }
@@ -1309,7 +1345,7 @@
     var box = el('div'); box.id = 'scan';
     var v = document.createElement('video'); v.setAttribute('playsinline', ''); v.muted = true;
     var hint = el('div', 'sc-hint', 'Apuntá al código de la tele (Ajustes > Control desde el celular)');
-    var x = el('button', 'icon pop-x', '✕'); x.setAttribute('aria-label', 'Cerrar');
+    var x = iconBtn('close', 'Cerrar', 'pop-x'); x.setAttribute('aria-label', 'Cerrar');
     box.appendChild(x); box.appendChild(v); box.appendChild(hint);
     document.body.appendChild(box);
     var stream = null, timer = null, det = new BarcodeDetector({ formats: ['qr_code'] });
@@ -1409,14 +1445,13 @@
     dropUpNext();
     closeHere();
     var box = el('div'); box.id = 'here';
-    var bar = el('div', 'h-bar'), x = el('button', 'icon', '\u2715');
-    var prev = el('button', 'icon', '\u23EE'), next = el('button', 'icon', '\u23ED'), info = el('button', 'icon', '\u24D8');
+    var bar = el('div', 'h-bar'), x = iconBtn('close', 'Cerrar');
+    var prev = iconBtn('prev', 'Anterior'), next = iconBtn('next', 'Siguiente'), info = iconBtn('info');
     x.setAttribute('aria-label', 'Cerrar'); prev.setAttribute('aria-label', 'Anterior'); next.setAttribute('aria-label', 'Siguiente');
     info.setAttribute('aria-label', 'Cómo se reproduce');
     prev.disabled = next.disabled = true;
     bar.appendChild(el('div', 'h-title', it.type === 'episode' ? it.grandparentTitle + ' · T' + it.parentIndex + 'E' + it.index + ' · ' + it.title : it.title));
-    var opts = el('button', 'icon h-gear'); opts.setAttribute('aria-label', 'Ajustes: subtítulos, audio y calidad');
-    opts.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M19.14 12.94a7.5 7.5 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.3 7.3 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.5 7.5 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.12.22.38.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.04.24.25.42.5.42h3.84c.25 0 .46-.18.5-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.48 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg>';
+    var opts = iconBtn('gear'); opts.setAttribute('aria-label', 'Ajustes: subtítulos, audio y calidad');
     [prev, next, opts, info, x].forEach(function (b) { bar.appendChild(b); });
     opts.onclick = function () { hereOptions(h); };
     var v = document.createElement('video');
@@ -1497,7 +1532,7 @@
     var it = h.it, o = el('div', 'h-pause');
     if (it.type === 'episode') o.appendChild(el('div', 'hp-k', it.grandparentTitle));
     o.appendChild(el('div', 'hp-t', it.title));
-    o.appendChild(el('div', 'hp-s', [it.type === 'episode' ? 'T' + it.parentIndex + ' E' + it.index : it.year,
+    o.appendChild(el('div', 'hp-s', [it.type === 'episode' ? 'T' + it.parentIndex + ' · E' + it.index : it.year,
       fmt(herePos()) + ' / ' + fmt(it.duration || 0)].filter(Boolean).join(' · ')));
     if (it.summary) o.appendChild(el('div', 'hp-sum', it.summary));
     var row = el('div', 'actions');
@@ -1760,7 +1795,7 @@
     r.classList.add('tv'); r.classList.remove('hidden');
     $('r-title').textContent = st.title || '';
     $('r-sub').textContent = st.sub || '';
-    $('r-play').innerHTML = st.paused ? '&#9654;' : '&#10074;&#10074;';
+    $('r-play').innerHTML = icon(st.paused ? 'play' : 'pause');
     $('r-play').setAttribute('aria-label', st.paused ? 'Reproducir' : 'Pausa');
     $('r-prev').disabled = !st.prev; $('r-next').disabled = !st.next;
     if (!seeking && d) $('r-seek').value = Math.round(pos / d * 1000);
@@ -1906,7 +1941,7 @@
     txt.appendChild(el('b', null, String(tv.name || 'Tele').slice(0, 40)));
     if (tv.model) txt.appendChild(el('span', 'nt-m', String(tv.model).slice(0, 60)));
     txt.appendChild(el('span', null, sub));
-    var go = el('button', 'btn primary', label), x = el('button', 'icon pop-x', '✕');
+    var go = el('button', 'btn primary', label), x = iconBtn('close', 'Cerrar', 'pop-x');
     x.setAttribute('aria-label', 'Ahora no');
     box.appendChild(x); box.appendChild(txt); box.appendChild(go);
     document.body.appendChild(box);
