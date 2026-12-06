@@ -3200,6 +3200,12 @@
       var pendS = pq && pq.kind === 'sub' ? pq : null;
       var size = SUB_SIZES[PREFS.subSize] || SUB_SIZES[1], textSub = p.sub && !p.isImageSub(p.sub);
       var modes = { auto: t('menu.mode.auto'), direct: t('menu.mode.direct'), convert: t('menu.mode.convert') };
+      var SLEEP_OPTS = [0, -1, 15, 30, 60, 90];
+      var sleepIdx = function () {
+        var i = p.sleepEp ? 1 : 0;
+        if (p.sleepAt) { i = 2; while (i < SLEEP_OPTS.length - 1 && (p.sleepAt - Date.now()) / 60000 > SLEEP_OPTS[i] + 0.5) i++; }
+        return i;
+      };
       this.status = p.status();
       this.rows = [
         { label: t('menu.subs'), value: this.trackLabel(pendS ? pendS.stream : p.sub, 'sub') + (pendS ? ' …' : ''), change: function (d) { menu.cycle('sub', d); } },
@@ -3208,12 +3214,15 @@
         { label: t('menu.audio'), value: this.trackLabel(pendA ? pendA.stream : p.selected(2), 'audio') + (pendA ? ' …' : ''), change: function (d) { menu.cycle('audio', d); } },
         { label: t('menu.playback'), value: p.forceMode === 'convert' ? t('menu.mode.convertTo', { q: p.q().label }) : modes[p.forceMode || 'auto'],
           open: function () { menu.openList('conv'); },
+          // opts / idx / wrap: every value ◀ ▶ goes through, so a phone controlling this TV shows its taps at once
+          opts: [modes.auto, modes.direct, t('menu.mode.convertTo', { q: p.q().label })], idx: ['auto', 'direct', 'convert'].indexOf(p.forceMode || 'auto'), wrap: true,
           change: function (d) {
             var order = ['auto', 'direct', 'convert'], i = order.indexOf(p.forceMode || 'auto');
             p.forceMode = order[(i + d + 3) % 3]; if (p.forceMode === 'auto') p.forceMode = null;
             p.reloadQuality();
           } },
         { label: t('menu.maxQuality'), value: (QUALITIES[PREFS.maxQ] || QUALITIES[0]).label,
+          opts: QUALITIES.map(function (q) { return q.label; }), idx: PREFS.maxQ,
           change: function (d) {
             var n = Math.max(0, Math.min(QUALITIES.length - 1, PREFS.maxQ + d));
             if (n === PREFS.maxQ) return;
@@ -3223,10 +3232,13 @@
         { label: t('menu.subLook'), value: size.label + ' · ' + (SUB_COLORS[PREFS.subColor] || SUB_COLORS[0]).label,
           open: function () { menu.page = 'look'; menu.mainI = menu.i; menu.i = 0; menu.render(); } },
         !p.fxOk ? null : { label: t('menu.boost'), value: PREFS.boostDialog ? t('menu.on') : t('menu.off'),
+          opts: [t('menu.off'), t('menu.on')], idx: PREFS.boostDialog ? 1 : 0, wrap: true,
           change: function () { PREFS.boostDialog = !PREFS.boostDialog; savePrefs(); p.reloadQuality(t('menu.boost') + ': ' + (PREFS.boostDialog ? t('menu.on') : t('menu.off'))); } },
         !p.fxOk ? null : { label: t('menu.loudness'), value: !p.canNormalize() ? t('menu.notAnalysed') : PREFS.normalizeLoudness ? t('menu.on') : t('menu.off'),
+          opts: p.canNormalize() ? [t('menu.off'), t('menu.on')] : null, idx: PREFS.normalizeLoudness ? 1 : 0, wrap: true,
           change: p.canNormalize() ? function () { PREFS.normalizeLoudness = !PREFS.normalizeLoudness; savePrefs(); p.reloadQuality(t('menu.loudness') + ': ' + (PREFS.normalizeLoudness ? t('menu.on') : t('menu.off'))); } : null },
         { label: t('menu.speed'), value: t('menu.speedValue', { n: p.speed }),
+          opts: SPEEDS.map(function (n) { return t('menu.speedValue', { n: n }); }), idx: SPEEDS.indexOf(p.speed),
           change: function (d) {
             var i = SPEEDS.indexOf(p.speed) + d; i = Math.max(0, Math.min(SPEEDS.length - 1, i)); p.speed = SPEEDS[i];
             if (!p.applySpeed()) { p.speed = 1; p.applySpeed(); toast(t('player.speedUnsupported')); }
@@ -3234,10 +3246,10 @@
         p.item.type === 'episode' ? { label: t('menu.episodes'), value: t('ep.shortSep', { s: p.item.parentIndex, e: p.item.index }), open: function () { menu.openList('eps'); } } : null,
         (p.item.Chapter || []).length > 1 ? { label: t('menu.chapters'), value: t('menu.chapterOf', { n: p.chapterAt() + 1, total: p.item.Chapter.length }), open: function () { menu.openList('chap'); } } : null,
         { label: t('menu.sleep'), value: p.sleepAt ? t('sleep.left', { m: Math.max(1, Math.ceil((p.sleepAt - Date.now()) / 60000)) }) : p.sleepEp ? t('sleep.ep') : t('sleep.off'),
+          opts: SLEEP_OPTS.map(function (n) { return n === 0 ? t('sleep.off') : n < 0 ? t('sleep.ep') : t('sleep.left', { m: n }); }), idx: sleepIdx(), wrap: true,
           change: function (d) {
             // off -> end of this video -> 15 / 30 / 60 / 90 min (counted from now) -> off
-            var opts = [0, -1, 15, 30, 60, 90], i = p.sleepEp ? 1 : 0;
-            if (p.sleepAt) { i = 2; while (i < opts.length - 1 && (p.sleepAt - Date.now()) / 60000 > opts[i] + 0.5) i++; }
+            var opts = SLEEP_OPTS, i = sleepIdx();
             var n = opts[(i + d + opts.length) % opts.length];
             p.sleepEp = n === -1; p.sleepAt = n > 0 ? Date.now() + n * 60000 : 0;
           } },
@@ -3245,13 +3257,14 @@
         { label: t('menu.info'), value: t('menu.castOpen'), open: function () { menu.openList('info'); } }
       ].filter(Boolean);
       if (this.page === 'look') this.rows = [
-        { label: t('look.size'), value: size.label,
+        { label: t('look.size'), value: size.label, opts: SUB_SIZES.map(function (x) { return x.label; }), idx: PREFS.subSize,
           change: function (d) { PREFS.subSize = Math.max(0, Math.min(SUB_SIZES.length - 1, PREFS.subSize + d)); savePrefs(); applyCueStyle(); } },
         { label: t('look.color'), value: (SUB_COLORS[PREFS.subColor] || SUB_COLORS[0]).label,
+          opts: SUB_COLORS.map(function (x) { return x.label; }), idx: PREFS.subColor || 0, wrap: true,
           change: function (d) { PREFS.subColor = (PREFS.subColor + d + SUB_COLORS.length) % SUB_COLORS.length; savePrefs(); applyCueStyle(); } },
-        { label: t('look.edge'), value: SUB_EDGES[PREFS.subEdge] || SUB_EDGES[0],
+        { label: t('look.edge'), value: SUB_EDGES[PREFS.subEdge] || SUB_EDGES[0], opts: SUB_EDGES, idx: PREFS.subEdge || 0, wrap: true,
           change: function (d) { PREFS.subEdge = ((PREFS.subEdge || 0) + d + SUB_EDGES.length) % SUB_EDGES.length; savePrefs(); applyCueStyle(); } },
-        { label: t('look.pos'), value: SUB_POS[PREFS.subPos] || SUB_POS[0],
+        { label: t('look.pos'), value: SUB_POS[PREFS.subPos] || SUB_POS[0], opts: SUB_POS, idx: PREFS.subPos ? 1 : 0, wrap: true,
           change: function () { PREFS.subPos = PREFS.subPos ? 0 : 1; savePrefs(); p.setCues(p.cues); } },
         { label: t('look.delay'), value: textSub ? t('menu.delayValue', { d: (p.subDelay > 0 ? '+' : '') + p.subDelay.toFixed(1) }) : t('menu.na'),
           change: textSub ? function (d) { p.setDelay(p.subDelay + d * 0.1); } : null }
@@ -3875,7 +3888,11 @@
       var keep = { rows: menu.rows, page: menu.page, status: menu.status }, out = { rows: [], look: [], how: null };
       function grab(page) {
         menu.page = page; menu.build();
-        return menu.rows.map(function (r, i) { return { i: i, l: r.label, v: r.value, ch: r.change ? 1 : 0 }; })
+        return menu.rows.map(function (r, i) {
+          var o = { i: i, l: r.label, v: r.value, ch: r.change ? 1 : 0 };
+          if (r.opts && r.opts.length && r.idx >= 0) { o.o = r.opts; o.k = r.idx; if (r.wrap) o.w = 1; }
+          return o;
+        })
           .filter(function (r) { return r.ch && r.l !== t('menu.subs') && r.l !== t('menu.audio'); });
       }
       try {

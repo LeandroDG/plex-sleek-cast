@@ -1412,14 +1412,44 @@
       node.appendChild(row);
     });
   }
+  // A change made here shows at once, without waiting for the TV to answer (it takes a second or more, and quick taps
+  // went unseen): what was picked holds until the TV reports the same, or for a few seconds.
+  var TVP = {}; // 'page|label' -> { k?, id?, until }
+  function tvPending(key) {
+    var p = TVP[key];
+    if (p && p.until > Date.now() && p.room === TVC.room) return p;
+    delete TVP[key];
+    return null;
+  }
   function tvOptions(st) {
     var out = [], t0 = TVC;
-    if (st.audio && st.audio.length > 1) out.push({ label: 'Audio', list: st.audio, pick: function (id) { tvSend(t0, { c: 'track', kind: 'audio', id: id }); } });
-    if (st.subs && st.subs.length) out.push({ label: 'Subtítulos', list: [{ id: 0, l: 'Sin subtítulos', sel: !st.subs.some(function (x) { return x.sel; }) }].concat(st.subs),
-      pick: function (id) { tvSend(t0, { c: 'track', kind: 'sub', id: id }); } });
+    function list(kind, label, items) {
+      var key = 'track|' + kind, p = tvPending(key);
+      if (p && items.some(function (x) { return x.sel && x.id === p.id; })) { delete TVP[key]; p = null; } // the TV has it now
+      if (p) items = items.map(function (x) { return { id: x.id, l: x.l, sel: x.id === p.id }; });
+      out.push({ label: label, list: items, pick: function (id) {
+        TVP[key] = { id: id, room: t0.room, until: Date.now() + 5000 };
+        tvSend(t0, { c: 'track', kind: kind, id: id });
+      } });
+    }
+    if (st.audio && st.audio.length > 1) list('audio', 'Audio', st.audio);
+    if (st.subs && st.subs.length) list('sub', 'Subtítulos', [{ id: 0, l: 'Sin subtítulos', sel: !st.subs.some(function (x) { return x.sel; }) }].concat(st.subs));
     function rows(list, page) {
       (list || []).forEach(function (r) {
-        out.push({ label: r.l, value: r.v, change: function (d) { tvSend(t0, { c: 'row', page: page, i: r.i, l: r.l, d: d }); } });
+        var key = page + '|' + r.l, p = tvPending(key), value = r.v;
+        if (p && r.o && p.k === r.k) { delete TVP[key]; p = null; } // the TV caught up
+        if (p) value = r.o ? r.o[p.k] : r.v + ' …';
+        out.push({ label: r.l, value: value, change: function (d) {
+          // the row as the TV last reported it (the buttons stay drawn while the value shown doesn't change)
+          var fresh = ((TVC === t0 && t0.st && t0.st[page === 'look' ? 'look' : 'rows']) || []).filter(function (x) { return x.l === r.l; })[0];
+          if (fresh) r = fresh;
+          var cur = tvPending(key), n = r.o ? r.o.length : 0, k = cur && r.o ? cur.k : r.k, nk = k;
+          if (n) nk = r.w ? (k + d + n) % n : Math.max(0, Math.min(n - 1, k + d));
+          if (n && nk === k) return; // already at the end
+          TVP[key] = { k: nk, room: t0.room, until: Date.now() + (n ? 4000 : 1500) };
+          tvSend(t0, { c: 'row', page: page, i: r.i, l: r.l, d: d });
+          ctlRender();
+        } });
       });
     }
     rows(st.rows, 'main'); rows(st.look, 'look');
