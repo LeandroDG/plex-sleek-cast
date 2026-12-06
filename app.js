@@ -548,6 +548,18 @@
     var dg = el('div', 'center');
     var dbtn = el('button', 'btn', 'Diagnóstico del vínculo automático'); dbtn.onclick = diagnose;
     dg.appendChild(dbtn); view.appendChild(dg);
+    // the page as an app of its own on the phone (icon, no browser bar): Chrome's prompt when it offers one
+    if (!INSTALLED()) {
+      var ins = el('div', 'center');
+      ins.appendChild(el('h2', null, 'App'));
+      var ibtn = el('button', 'btn', 'Instalar Plex Sleek como app');
+      ibtn.onclick = function () {
+        if (!INSTALL) return toast('En Chrome: menú ⋮ > Agregar a la pantalla principal > Instalar.');
+        INSTALL.prompt();
+        INSTALL.userChoice.then(function (c) { if (c.outcome === 'accepted') { INSTALL = null; toast('Listo: Plex Sleek queda entre tus apps.'); account(); } });
+      };
+      ins.appendChild(ibtn); view.appendChild(ins);
+    }
   }
   // why a new TV of the house doesn't show up: what this phone sees of the lobby
   function diagnose() {
@@ -1810,6 +1822,13 @@
   }
   takePair();
   TVS.forEach(tvConnect);
+
+  // ---------- installable app ----------
+  var INSTALL = null;
+  function INSTALLED() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); INSTALL = e; });
+  window.addEventListener('appinstalled', function () { INSTALL = null; remoteLog('diagnostico', 'instalada como app'); });
+  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(function () {});
 
   // ---------- start ----------
   function boot() {
