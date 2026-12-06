@@ -665,6 +665,110 @@
     CAST.ctl.addEventListener(cast.framework.RemotePlayerEventType.ANY_CHANGE, onRemoteChange);
   };
 
+  // ---------- Chromecast inside the Android app ----------
+  // The web Cast library only runs in Chrome. The app (platforms/android) has Google's native Cast library behind
+  // window.PlexSleekCast; here it gets dressed as the same objects the web library has (CastContext, RemotePlayer,
+  // RemotePlayerController, chrome.cast.media.*), so the cast code above runs unchanged. Chromecasts the app finds
+  // are listed by name in "Teles y Chromecast" (NCAST.routes).
+  var NCAST = null;
+  function installNativeCast(N) {
+    var player = { isConnected: false, isMediaLoaded: false, mediaInfo: null, playerState: 'IDLE', currentTime: 0, duration: 0, isPaused: false, title: '' };
+    var fns = [], msg = [], pending = {}, reqN = 0, session = null, idle = '', starting = null;
+    NCAST = { routes: [], want: null };
+    function fire(field) { fns.forEach(function (fn) { try { fn({ field: field, value: player[field] }); } catch (e) {} }); }
+    function set(next) {
+      var changed = [];
+      for (var k in next) if (JSON.stringify(player[k]) !== JSON.stringify(next[k])) { player[k] = next[k]; changed.push(k); }
+      // playerState last: the cast code reads the position and the loaded media when the state changes
+      changed.sort(function (a, b) { return (a === 'playerState') - (b === 'playerState'); }).forEach(fire);
+    }
+    function mkSession(device) {
+      return {
+        getCastDevice: function () { return { friendlyName: device }; },
+        getMediaSession: function () { return { idleReason: idle || null }; },
+        addMessageListener: function (ns, fn) { msg.push(fn); },
+        loadMedia: function (req) {
+          var mi = req.media, md = mi.metadata || {};
+          var j = { url: mi.contentId, type: mi.contentType, hls: !!mi.hlsSegmentFormat, dur: mi.duration, start: req.currentTime,
+            meta: { kind: md.kind, title: md.title, series: md.seriesTitle, season: md.season, episode: md.episode, year: md.releaseDate,
+              images: (md.images || []).map(function (i) { return i.url; }) } };
+          return new Promise(function (res, rej) { var id = ++reqN; pending[id] = { res: res, rej: rej }; N.load(JSON.stringify(j), id); });
+        }
+      };
+    }
+    window.__nativeCast = { on: function (m) {
+      if (m.t === 'routes') {
+        NCAST.routes = m.routes || [];
+        if (NCAST.onRoutes) NCAST.onRoutes();
+      } else if (m.t === 'session') {
+        session = mkSession(m.device);
+        if (starting) { starting.res(); starting = null; }
+        set({ isConnected: true });
+      } else if (m.t === 'failed') {
+        if (starting) { starting.rej({ code: 'session_error', description: 'no se pudo conectar (' + m.why + ')' }); starting = null; }
+      } else if (m.t === 'ended') {
+        session = null;
+        set({ isConnected: false, isMediaLoaded: false, mediaInfo: null, playerState: 'IDLE' });
+      } else if (m.t === 'status') {
+        idle = m.idle || '';
+        if (idle === 'ERROR') msg.forEach(function (fn) { fn('urn:x-cast:com.google.cast.media', JSON.stringify({ type: 'ERROR' })); });
+        set({ isMediaLoaded: !!m.loaded, mediaInfo: m.contentId ? { contentId: m.contentId } : null, currentTime: m.pos || 0,
+          duration: m.dur || 0, isPaused: m.state === 'PAUSED', title: m.title || '', playerState: m.state || 'IDLE' });
+      } else if (m.t === 'load') {
+        var p = pending[m.id]; delete pending[m.id];
+        if (p) { if (m.ok) p.res(); else p.rej({ code: m.code }); }
+      }
+    } };
+    function Media(id, type) { this.contentId = id; this.contentType = type; }
+    function Tv() { this.kind = 'tv'; }
+    function Movie() { this.kind = 'movie'; }
+    window.chrome = window.chrome || {};
+    window.chrome.cast = {
+      AutoJoinPolicy: { ORIGIN_SCOPED: 'origin_scoped' },
+      Image: function (u) { this.url = u; },
+      media: {
+        DEFAULT_MEDIA_RECEIVER_APP_ID: 'CC1AD845', MediaInfo: Media, TvShowMediaMetadata: Tv, MovieMediaMetadata: Movie,
+        LoadRequest: function (mi) { this.media = mi; this.autoplay = true; this.currentTime = null; },
+        StreamType: { BUFFERED: 'BUFFERED' }, HlsSegmentFormat: { TS: 'ts' }, HlsVideoSegmentFormat: { MPEG2_TS: 'mpeg2_ts' },
+        PlayerState: { IDLE: 'IDLE', PLAYING: 'PLAYING', PAUSED: 'PAUSED', BUFFERING: 'BUFFERING' }
+      }
+    };
+    var ctx = {
+      setOptions: function () {},
+      getCurrentSession: function () { return session; },
+      // the Chromecast chosen in the picker (NCAST.want); with only one in the house, that one
+      requestSession: function () {
+        var id = NCAST.want || (NCAST.routes.length === 1 ? NCAST.routes[0].id : null);
+        NCAST.want = null;
+        if (!id) return Promise.reject({ code: 'cancel' });
+        return new Promise(function (res, rej) { starting = { res: res, rej: rej }; N.select(id); });
+      },
+      endCurrentSession: function (stop) { N.end(!!stop); }
+    };
+    window.cast = { framework: {
+      CastContext: { getInstance: function () { return ctx; } },
+      RemotePlayer: function () { return player; },
+      RemotePlayerController: function () {
+        return {
+          addEventListener: function (type, fn) { fns.push(fn); },
+          seek: function () { N.seek(player.currentTime * 1000); },
+          playOrPause: function () { if (player.isPaused) N.play(); else N.pause(); },
+          stop: function () { N.stop(); }
+        };
+      },
+      RemotePlayerEventType: { ANY_CHANGE: 'anyChanged' }
+    } };
+    window.__onGCastApiAvailable(true);
+    N.refresh();
+  }
+  // in the app: its own Cast; anywhere else, Google's web library (it calls __onGCastApiAvailable when ready)
+  if (window.PlexSleekCast && window.PlexSleekCast.available()) installNativeCast(window.PlexSleekCast);
+  else {
+    var castSc = document.createElement('script');
+    castSc.src = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
+    document.head.appendChild(castSc);
+  }
+
   // How to send a file, best first. "direct": the file itself, when it is MP4 with codecs Chromecasts take.
   // "copy": the server repackages it as HLS and keeps the video (HEVC, HDR) untouched, converting only the audio if
   // needed. "convert": the server's web profile, which turns everything into H.264 + AAC/MP3 that every Chromecast
@@ -1933,6 +2037,27 @@
         });
     });
     var cs = CAST.ctx && CAST.ctx.getCurrentSession(), dev = cs && cs.getCastDevice && cs.getCastDevice();
+    // in the app: every Chromecast it found, by name (no Chrome device list there)
+    if (NCAST && !dev) {
+      if (!NCAST.routes.length) option('Chromecast', 'Buscando en tu red…', false, function () {});
+      NCAST.routes.forEach(function (r) {
+        option(r.name, 'Chromecast' + (r.desc && r.desc !== r.name && !/^(google )?chromecast$/i.test(r.desc) ? ' · ' + r.desc : ''), true, function () {
+          close();
+          NCAST.want = r.id;
+          if (it) return castItem(it, offset());
+          CAST.ctx.requestSession().then(function () { toast('Conectado a ' + r.name + ': elegí qué ver y mandalo con "Ver en".'); }, function (e) {
+            if (!e || e.code !== 'cancel') toast('No se pudo conectar: ' + ((e && (e.description || e.code)) || e));
+          });
+        });
+      });
+      // the list fills in while the sheet is open
+      var seen = JSON.stringify(NCAST.routes.map(function (r) { return [r.id, r.name]; }));
+      NCAST.onRoutes = function () {
+        if (!box.isConnected) { NCAST.onRoutes = null; return; }
+        if (JSON.stringify(NCAST.routes.map(function (r) { return [r.id, r.name]; })) === seen) return;
+        NCAST.onRoutes = null; close(); sendPicker(it);
+      };
+    } else
     option(dev ? 'Chromecast: ' + dev.friendlyName : 'Chromecast',
       dev ? (it ? 'Conectado' : NOW ? 'Reproduciendo · tocá para controlarlo' : 'Conectado · tocá para desconectar') : CAST.ctx ? 'Elegís el dispositivo en la lista de Chrome' : APP ? 'Se abre en Chrome' : 'Solo desde Chrome en Android',
       !!CAST.ctx || !!APP, function () {
