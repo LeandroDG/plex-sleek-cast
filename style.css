@@ -16,6 +16,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 #back { font-size: 34px; line-height: 0; }
 #cast-btn { display: flex; align-items: center; justify-content: center; }
 #cast-btn.on { color: var(--acc); }
+#cast-btn .cast-fill { display: none; }
+#cast-btn.on .cast-fill { display: inline; }
 
 #view { padding: 4px 0 16px; }
 h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500; }
