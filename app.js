@@ -520,6 +520,44 @@
       row.appendChild(f); tvs.appendChild(row);
     });
     view.appendChild(tvs);
+    var dg = el('div', 'center');
+    var dbtn = el('button', 'btn', 'Diagnóstico del vínculo automático'); dbtn.onclick = diagnose;
+    dg.appendChild(dbtn); view.appendChild(dg);
+  }
+  // why a new TV of the house doesn't show up: what this phone sees of the lobby
+  function diagnose() {
+    var pop = popup('sheet', 'Diagnóstico'), box = pop.box;
+    var body = el('div', 'sh-body'); box.appendChild(body);
+    function line(l) { body.appendChild(el('div', 'sh-line' + (/^\s/.test(l) ? ' sub' : ''), l)); }
+    function fill() {
+      body.textContent = '';
+      var st = !LOB.ws ? 'no conectado' : ['conectando', 'abierto', 'cerrando', 'cerrado'][LOB.ws.readyState] || '?';
+      line('Cripto del navegador: ' + (window.Link && Link.ok ? 'sí' : 'NO'));
+      line('Servidor: ' + (SRV ? SRV.name + ' (' + String(SRV.id || 'sin id').slice(0, 8) + ')' : 'ninguno'));
+      line('Sesión de Plex propia: ' + (USER_TOKEN ? 'sí' : 'no'));
+      line('Lobby: ' + st + (LOB.key ? ' · clave ' + LOB.key.slice(0, 8) : ''));
+      line('Teles en este celular: ' + (TVS.length ? '' : 'ninguna'));
+      TVS.forEach(function (t) { line('  ' + t.name + (t.tag ? ' · ' + t.tag.slice(0, 6) : '')); });
+      var ig = lobbyIgnoreList();
+      line('Descartadas con la X: ' + (ig.length ? ig.map(function (x) { return String(x.k).slice(0, 12); }).join(', ') : 'ninguna'));
+      line('Relay: consultando…');
+      var at = body.lastChild;
+      var url = RELAY.replace(/^ws/, 'http') + '/lobby-info' + (LOB.key ? '?k=' + LOB.key : '');
+      fetch(url, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+        at.textContent = 'Relay: IP ' + (j.ip || '?') + (j.peers !== undefined ? ' · ' + j.peers + ' conexiones en este lobby (este celular cuenta como una)' : '');
+      }).catch(function (e) { at.textContent = 'Relay: no responde (' + e.message + ')'; });
+      line('Eventos:');
+      if (!LOB.log.length) line('  ninguno todavía');
+      LOB.log.slice().reverse().forEach(function (x) { line('  ' + x.t + ' ' + x.m + (x.n > 1 ? ' (x' + x.n + ')' : '')); });
+    }
+    fill();
+    var again = el('button', 'btn', 'Buscar de nuevo');
+    again.onclick = function () { lobbyClose(); lobbyTick(); setTimeout(fill, 2500); };
+    var forget = el('button', 'btn', 'Olvidar descartadas');
+    forget.onclick = function () { localStorage.removeItem('ps.tvIgnore'); lobLog('descartadas borradas'); lobbySend({ t: 'hi' }); setTimeout(fill, 1500); };
+    var copy = el('button', 'btn', 'Copiar');
+    copy.onclick = function () { try { navigator.clipboard.writeText(body.innerText); toast('Copiado'); } catch (e) {} };
+    box.appendChild(again); box.appendChild(forget); box.appendChild(copy);
   }
 
   // ---------- cast ----------
@@ -1356,7 +1394,13 @@
   // ---------- new TVs at home: linked with one tap, no QR (see link.js) ----------
   // While the page is open it waits in the relay lobby of the house (same Plex server and same public IP); a TV with
   // Plex Sleek open that this phone doesn't have shows up as a notice.
-  var LOB = { ws: null, srv: '', me: '', shown: null };
+  var LOB = { ws: null, srv: '', me: '', shown: null, log: [], key: '' };
+  // what the lobby did, for Cuenta > Diagnóstico
+  function lobLog(m) {
+    var d = new Date(), hh = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2);
+    if (LOB.log.length && LOB.log[LOB.log.length - 1].m === m) { LOB.log[LOB.log.length - 1].n++; LOB.log[LOB.log.length - 1].t = hh; return; }
+    LOB.log.push({ t: hh, m: m, n: 1 }); if (LOB.log.length > 30) LOB.log.shift();
+  }
   // "Ahora no" on a notice: that TV isn't offered again for a week
   function lobbyIgnoreList() {
     var l; try { l = JSON.parse(localStorage.getItem('ps.tvIgnore') || '[]'); } catch (e) { l = []; }
@@ -1376,38 +1420,45 @@
   }, 30000);
   function noticeFor(key) { var b = $('newtv'); return b && b._key === key ? b : null; }
   function lobbyTick() {
-    if (!window.Link || !Link.ok || RELAY.indexOf('RELAY_SUBDOMAIN') >= 0) return;
+    if (!window.Link || !Link.ok || RELAY.indexOf('RELAY_SUBDOMAIN') >= 0) { lobLog('sin cripto en el navegador o sin relay: no busca teles'); return; }
     var want = SRV && !document.hidden ? SRV.id : '';
+    if (!SRV) lobLog('sin servidor elegido: no busca teles');
     if (LOB.ws && LOB.srv !== want) lobbyClose();
     if (LOB.ws || !want) return;
     var ws = LOB.ws = { readyState: 0 };
     LOB.srv = want; LOB.me = Link.id();
     Link.serverKey(want).then(function (k) {
       if (LOB.ws !== ws) return;
+      LOB.key = k;
       var real = LOB.ws = new WebSocket(RELAY + '/lobby?k=' + k);
-      real.onopen = function () { real.send(JSON.stringify({ t: 'hi' })); };
-      real.onclose = function () { if (LOB.ws === real) LOB.ws = null; };
+      real.onopen = function () { lobLog('lobby abierto, preguntando por teles'); real.send(JSON.stringify({ t: 'hi' })); };
+      real.onclose = function (e) { lobLog('lobby cerrado (' + (e && e.code) + ')'); if (LOB.ws === real) LOB.ws = null; };
       real.onerror = function () {};
       real.onmessage = function (ev) { var m; try { m = JSON.parse(ev.data); } catch (e) { return; } lobbyOn(m); };
-    }).catch(function () { if (LOB.ws === ws) LOB.ws = null; });
+    }).catch(function (e) { lobLog('no se pudo armar la clave del lobby: ' + (e && e.message)); if (LOB.ws === ws) LOB.ws = null; });
   }
   function lobbyClose() { var ws = LOB.ws; LOB.ws = null; if (ws && ws.close) try { ws.close(); } catch (e) {} }
   function lobbySend(m) { if (LOB.ws && LOB.ws.readyState === 1) LOB.ws.send(JSON.stringify(m)); }
   function lobbyOn(m) {
     if (m.t === 'tv' && m.id && m.pub && m.tag) {
+      var who = 'tele "' + String(m.name || '?').slice(0, 30) + '" ' + m.tag.slice(0, 6);
       var shown = noticeFor(m.tag);
-      if (shown) { shown._tv = m; shown._seen = Date.now(); return; } // the same TV again: keep the notice current
-      if (lobbyIgnored().indexOf(m.tag) >= 0) return;
+      if (shown) { shown._tv = m; shown._seen = Date.now(); lobLog(who + ': aviso ya en pantalla'); return; } // the same TV again: keep the notice current
+      if (lobbyIgnored().indexOf(m.tag) >= 0) { lobLog(who + ': descartada con la X'); return; }
       Promise.all(TVS.map(function (t) { return t.tag || Link.roomTag(t.room).then(function (g) { t.tag = g; return g; }); })).then(function (tags) {
         var known = TVS[tags.indexOf(m.tag)];
         // one this phone has: keep its name in step with the TV's
         if (known) {
+          lobLog(who + ': ya vinculada en este celular (' + known.name + ')');
           var nm = String(m.name || '').slice(0, 40), md = String(m.model || '').slice(0, 60);
           if ((nm && known.name !== nm) || (md && known.model !== md)) { known.name = nm || known.name; known.model = md || known.model; saveTvs(); }
           return;
         }
+        if ($('newtv') && !noticeFor(m.tag)) lobLog(who + ': nueva, pero hay otro aviso abierto');
+        else lobLog(who + ': nueva, mostrando aviso');
         newTvNotice(m);
-      });
+      }).catch(function (e) { lobLog(who + ': error al comparar con las teles guardadas: ' + (e && e.message)); });
+    } else if (m.t === 'tv') { lobLog('anuncio de tele incompleto');
     } else if (m.t === 'pair' && m.to === LOB.me && LOB.claim) {
       var c = LOB.claim; LOB.claim = null; clearTimeout(c.timer);
       Link.derive(c.kp, c.tv.pub).then(function (keys) { return Link.open(keys, m.iv, m.d); }).then(function (p) {
