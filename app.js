@@ -28,6 +28,7 @@
     play: 'M8 5v14l11-7z',
     pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
     stop: 'M6 6h12v12H6z',
+    trash: 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z',
     prev: 'M6 6h2v12H6zm3.5 6l8.5 6V6z',
     next: 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z',
     info: 'M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z',
@@ -83,7 +84,8 @@
     caps: function () { return { hdr: false, dv: false }; }, owned: function () { return !!(SRV && SRV.owned); },
     send: function (method, path, params) {
       return fetch(url(path, params), { method: method }).then(function (r) { if (!r.ok) throw new Error('servidor ' + r.status); });
-    } });
+    },
+    profile: function () { return ptv('https://plex.tv/api/v2/user/profile', 'GET', USER_TOKEN || (SRV && SRV.token)); } });
   // Preferences (same meaning as the TV's Ajustes): max quality, Plex Pass audio enhancements, autoplay
   var PREFS = {};
   try { PREFS = JSON.parse(localStorage.getItem('ps.prefs') || '{}') || {}; } catch (e) { PREFS = {}; }
@@ -249,38 +251,79 @@
     });
     return PC.streamLabel(x) + (x.forced ? ' (forzados)' : '') + ' · ' + (x.key ? 'ext' : 'int') + ' ' + n;
   }
-  // Online subtitles (Plex's OpenSubtitles search), best first, with the language on top. done(stream) once the
-  // picked one is on the server and selected (it.Media already has it).
-  function subSearch(it, lang, done) {
-    lang = lang || 'es';
-    var name = t('subsearch.lang.' + lang), pop = popup('sheet', t('subsearch.title', { lang: name })), box = pop.box;
-    var langs = el('div', 'seasons'), list = el('div', 'send-list');
-    PC.SUB_LANGS.forEach(function (l) {
-      var b = el('button', 'btn' + (l === lang ? ' on' : ''), t('subsearch.lang.' + l));
-      b.onclick = function () { if (l !== lang) subSearch(it, l, done); };
-      langs.appendChild(b);
+  // Online subtitles, as in Plex Web's search: language (the account's subtitle language to start) and title (the file's
+  // name unless another is typed; searches half a second after typing stops) on top, then the results with their
+  // score (★ = perfect match); one already downloaded can't be picked. done(stream) once the picked one is on the
+  // server and selected (it.Media already has it).
+  function subSearch(it, done) {
+    var pop = popup('sheet', t('subsearch.open')), box = pop.box, seq = 0, timer = null;
+    var bar = el('div', 'ss-bar'), lang = el('select'), title = el('input'), list = el('div', 'send-list');
+    title.type = 'search'; title.placeholder = PC.subFileName(it) || it.title; title.setAttribute('aria-label', t('subsearch.titleAsk'));
+    lang.setAttribute('aria-label', t('subsearch.pickLang'));
+    PC.subLangs().forEach(function (l) { var o = el('option', null, PC.subLangName(l)); o.value = l; lang.appendChild(o); });
+    bar.appendChild(lang); bar.appendChild(title);
+    box.appendChild(bar); box.appendChild(list);
+    function line(text) { list.textContent = ''; list.appendChild(el('div', 'sh-line', text)); }
+    function run() {
+      var my = ++seq, l = lang.value;
+      line('Buscando…');
+      PC.subSearch(it, { language: l, title: title.value.trim() }).then(function (res) {
+        if (my !== seq) return;
+        if (!res.length) return line(t('subsearch.none', { lang: PC.subLangName(l) }));
+        list.textContent = '';
+        res.forEach(function (s) {
+          var r = PC.subResult(s), b = el('button', 'send-opt' + (r.downloaded ? ' off' : ''));
+          var top = el('div', 'so-n');
+          top.appendChild(el('span', 'ss-name', (r.downloaded ? '✓ ' : '') + r.label));
+          if (r.score) top.appendChild(el('span', 'ss-score', (r.perfect ? '★ ' : '') + r.score));
+          b.appendChild(top);
+          b.appendChild(el('div', 'so-s', [r.sub, r.downloaded ? t('subsearch.downloaded') : ''].filter(Boolean).join(' · ')));
+          b.disabled = r.downloaded;
+          b.onclick = function () {
+            pop.close();
+            toast(t('subsearch.fetching'));
+            PC.subFetch(it, s).then(function (x) {
+              it.Media = x.item.Media;
+              toast('Subtítulo listo: ' + PC.streamLabel(x.stream));
+              done(x.stream);
+            }, function (e) { toast('No se pudo bajar: ' + e.message); });
+          };
+          list.appendChild(b);
+        });
+      }, function (e) { if (my === seq) line(t('subsearch.failed', { msg: e.message })); });
+    }
+    lang.onchange = run;
+    title.oninput = function () { clearTimeout(timer); timer = setTimeout(run, 500); };
+    line('Buscando…');
+    PC.subDefaultLang('es').then(function (l) { lang.value = l; run(); });
+  }
+  // Plex Web's "Delete Subtitle": a track that is a separate file, after asking (the file goes from the server's disk)
+  function subDeleteAsk(it, x, done) {
+    var name = subLabel(x, subsSorted(subStreams(it))), pop = popup('sheet', t('subsearch.delTitle')), box = pop.box;
+    box.appendChild(el('div', 'sh-line', t('subsearch.delAsk', { name: name })));
+    var row = el('div', 'actions'), yes = el('button', 'btn danger', t('subsearch.delYes')), no = el('button', 'btn', t('subsearch.delNo'));
+    row.appendChild(no); row.appendChild(yes); box.appendChild(row);
+    no.onclick = pop.close;
+    yes.onclick = function () {
+      yes.disabled = true;
+      PC.subDelete(x).then(function () {
+        pop.close();
+        toast(t('subsearch.deleted', { name: name }));
+        var part = PC.partOf(it);
+        part.Stream = (part.Stream || []).filter(function (y) { return y.id !== x.id; });
+        done(x);
+      }, function (e) { yes.disabled = false; toast('No se pudo borrar: ' + e.message); });
+    };
+  }
+  function subDeletePick(it, done) {
+    var files = subsSorted(PC.subFiles(it)), pop = popup('sheet', t('subsearch.delTitle')), list = el('div', 'send-list');
+    files.forEach(function (x) {
+      var b = el('button', 'send-opt');
+      b.appendChild(el('div', 'so-n', subLabel(x, subsSorted(subStreams(it)))));
+      b.onclick = function () { pop.close(); subDeleteAsk(it, x, done); };
+      list.appendChild(b);
     });
-    box.appendChild(langs); box.appendChild(list);
-    list.appendChild(el('div', 'sh-line', 'Buscando…'));
-    PC.subSearch(it, lang).then(function (res) {
-      list.textContent = '';
-      if (!res.length) list.appendChild(el('div', 'sh-line', t('subsearch.none', { lang: name })));
-      res.forEach(function (s) {
-        var r = PC.subResult(s), b = el('button', 'send-opt');
-        b.appendChild(el('div', 'so-n', r.label));
-        if (r.sub) b.appendChild(el('div', 'so-s', r.sub));
-        b.onclick = function () {
-          pop.close();
-          toast(t('subsearch.fetching'));
-          PC.subFetch(it, s).then(function (x) {
-            it.Media = x.item.Media;
-            toast('Subtítulo listo: ' + PC.streamLabel(x.stream));
-            done(x.stream);
-          }, function (e) { toast('No se pudo bajar: ' + e.message); });
-        };
-        list.appendChild(b);
-      });
-    }, function (e) { list.textContent = ''; list.appendChild(el('div', 'sh-line', t('subsearch.failed', { msg: e.message }))); });
+    pop.box.appendChild(list);
   }
   function trackPicker(it, type) {
     var list = PC.streams(PC.partOf(it), type);
@@ -300,16 +343,31 @@
     sel.onchange = function () {
       if (sel.value === 'search') {
         sel.value = prev;
-        subSearch(it, null, function () {
-          var nr = trackPicker(it, 3);
-          if (nr && row.parentNode) row.parentNode.replaceChild(nr, row);
-        });
+        subSearch(it, redraw);
         return;
       }
       prev = sel.value;
-      setStream(it, type, +sel.value).catch(function (e) { toast('No se pudo guardar: ' + e.message); });
+      setStream(it, type, +sel.value).then(drawDel, function (e) { toast('No se pudo guardar: ' + e.message); });
+      drawDel();
     };
+    function redraw() { var nr = trackPicker(it, 3); if (nr && row.parentNode) row.parentNode.replaceChild(nr, row); }
     row.appendChild(sel);
+    // the chosen subtitle is a separate file: it can be deleted, as in Plex Web
+    var del = type === 3 ? iconBtn('trash', t('subsearch.delTitle'), 'sub-del') : null;
+    function drawDel() {
+      if (!del) return;
+      var x = list.filter(function (y) { return String(y.id) === sel.value; })[0];
+      del.classList.toggle('hidden', !(x && x.key));
+    }
+    if (del) {
+      del.onclick = function (e) {
+        e.preventDefault();
+        var x = list.filter(function (y) { return String(y.id) === sel.value; })[0];
+        if (x && x.key) subDeleteAsk(it, x, redraw);
+      };
+      row.appendChild(del);
+      drawDel();
+    }
     return row;
   }
   // the file's audio isn't the first track: only the server can switch it (a browser or Chromecast plays the first)
@@ -1560,8 +1618,14 @@
     group('Subtítulos', [{ id: 0, label: 'Sin subtítulos', on: !chosen }].concat(subs.map(function (x) {
       var asText = !!x.key && /^(srt|vtt|webvtt)$/i.test(x.codec || '');
       return { id: x.id, label: subLabel(x, subs), on: x === chosen, sub: asText ? '' : 'Interno: se muestra su externo del mismo idioma si hay, si no va grabado en el video' };
-    }), [{ search: true, label: t('subsearch.open') + '…', sub: 'OpenSubtitles, a través de tu servidor' }]), function (o) {
-      if (o.search) return subSearch(it, null, function (s) { pickSub({ id: s.id }); });
+    }), [{ search: true, label: t('subsearch.open') + '…', sub: 'OpenSubtitles, a través de tu servidor' }],
+    PC.subFiles(it).length ? [{ del: true, label: t('subsearch.del') }] : []), function (o) {
+      if (o.search) return subSearch(it, function (s) { pickSub({ id: s.id }); });
+      if (o.del) {
+        return subDeletePick(it, function (x) {
+          if (x === chosen) pickSub({ id: 0 }); // it was showing: subtitles off
+        });
+      }
       pickSub(o);
     });
     function pickSub(o) {

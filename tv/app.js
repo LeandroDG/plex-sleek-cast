@@ -128,7 +128,8 @@
       return fetch(url(path, params), { method: method, headers: { Accept: 'application/json' } }).then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
       });
-    } });
+    },
+    profile: function () { return ptv('https://plex.tv/api/v2/user/profile', 'GET', USER_TOKEN || TOKEN); } });
   function thumb(path, w, h, srv) {
     if (!path) return '';
     // remote URLs (Discover posters, cast photos) are resized by the local server too
@@ -1614,7 +1615,7 @@
 
   // ---------- full-screen pick list (audio / subtitle choice from the ficha, profiles) ----------
   // options: [{ label, sub? }]; onPick(index) runs after the list closes
-  function pickList(title, options, curIdx, onPick) {
+  function pickList(title, options, curIdx, onPick, focusIdx) {
     var page = newPage();
     page.appendChild(el('h1', null, title));
     var box = el('div', 'picklist'); page.appendChild(box);
@@ -1627,35 +1628,84 @@
       var rn = el('div', 'pick-row'); rn.appendChild(b); box.appendChild(rn);
       rows.push({ node: rn, items: [b] });
     });
-    var screen = { node: page, rows: rows, r: Math.max(0, curIdx), c: 0, onSelect: selectCard };
+    var screen = { node: page, rows: rows, r: Math.max(0, focusIdx != null ? Math.min(focusIdx, rows.length - 1) : curIdx), c: 0, onSelect: selectCard };
     push(screen);
   }
+  // A line of text typed on the on-screen keyboard (same keys as Buscar) or a USB one; onDone(text) on Buscar
+  function textInput(title, initial, onDone) {
+    var page = newPage();
+    page.appendChild(el('h1', null, title));
+    var qNode = el('div', 'query'); page.appendChild(qNode);
+    var kb = el('div', 'kb'); page.appendChild(kb);
+    var text = initial || '', rows = [];
+    function keyRow(defs) { var r = btnRow(defs, 'kb-row'); kb.appendChild(r.node); rows.push({ node: r.node, items: r.items, keepC: true }); }
+    function render() { qNode.textContent = text + '_'; }
+    function typeCh(ch) { if (text.length < 80) { text += ch; render(); } }
+    function back() { if (!text) return false; text = text.slice(0, -1); render(); return true; }
+    KB.forEach(function (chars) {
+      keyRow(chars.split('').map(function (ch) { return { label: ch, action: function () { typeCh(ch); } }; }));
+    });
+    keyRow([{ label: t('search.space'), action: function () { typeCh(' '); } },
+      { label: t('search.delete'), action: function () { back(); } },
+      { label: t('search.clear'), action: function () { text = ''; render(); } },
+      { label: t('subsearch.titleDone'), action: function () { pop(); onDone(text.trim()); } }]);
+    render();
+    push({ node: page, rows: rows, r: 0, c: 0, onSelect: selectCard, onChar: typeCh, onBackspace: back });
+  }
 
-  // Online subtitles (Plex's OpenSubtitles search): results in the default subtitle language, or the UI's, best first,
-  // and a way to search another language. onDone({ item, stream }) once the picked one is on the server, selected.
+  // Online subtitles, as in Plex Web's search: language (the account's subtitle language to start), title (the file's
+  // name unless another is typed), then the results with their score (★ = perfect match); a downloaded one can't be
+  // picked again. onDone({ item, stream }) once the picked one is on the server, selected.
   function subSearchLang() {
     return PREFS.subLang === 'eng' ? 'en' : PREFS.subLang === 'spa' ? 'es' : UI_LANG;
   }
-  function subSearch(it, lang, onDone) {
-    lang = lang || subSearchLang();
-    var name = t('subsearch.lang.' + lang);
+  function subResultOpt(s) {
+    var r = PC.subResult(s);
+    return { label: (r.downloaded ? '✓ ' : '') + r.label,
+      sub: [r.sub, r.downloaded ? t('subsearch.downloaded') : '', (r.perfect ? '★ ' : '') + r.score].filter(Boolean).join(' · ') };
+  }
+  function subSearch(it, o, onDone) {
+    o = o || {};
     toast(t('menu.loading'));
-    PC.subSearch(it, lang).then(function (res) {
-      var opts = res.map(PC.subResult).concat([{ label: t('subsearch.other') }]);
-      pickList(res.length ? t('subsearch.title', { lang: name }) : t('subsearch.none', { lang: name }), opts, -1, function (i) {
-        if (i === res.length) {
-          var langs = PC.SUB_LANGS;
-          pickList(t('subsearch.pickLang'), langs.map(function (l) { return { label: t('subsearch.lang.' + l) }; }), langs.indexOf(lang),
-            function (j) { subSearch(it, langs[j], onDone); });
+    if (!o.language) {
+      PC.subDefaultLang(subSearchLang()).then(function (l) { subSearch(it, { language: l, title: o.title || '' }, onDone); });
+      return;
+    }
+    var lname = PC.subLangName(o.language);
+    PC.subSearch(it, o).then(function (res) {
+      var opts = [{ label: t('subsearch.langBtn', { v: lname }) }, { label: t('subsearch.titleBtn', { v: o.title || PC.subFileName(it) || it.title }) }]
+        .concat(res.map(subResultOpt));
+      if (!res.length) opts.push({ label: t('subsearch.none', { lang: lname }) });
+      pickList(t('subsearch.title', { lang: lname }), opts, -1, function (i) {
+        if (i === 0) {
+          var langs = PC.subLangs();
+          pickList(t('subsearch.pickLang'), langs.map(function (l) { return { label: PC.subLangName(l) }; }), langs.indexOf(o.language),
+            function (j) { subSearch(it, { language: langs[j], title: o.title }, onDone); });
           return;
         }
+        if (i === 1) return textInput(t('subsearch.titleAsk'), o.title || '', function (q) { subSearch(it, { language: o.language, title: q }, onDone); });
+        var s = res[i - 2];
+        if (!s) return subSearch(it, o, onDone); // "no results": back to the same search
+        if (s.downloaded) return toast(t('subsearch.alreadyHere'));
         toast(t('subsearch.fetching'));
-        PC.subFetch(it, res[i]).then(function (r) {
+        PC.subFetch(it, s).then(function (r) {
           toast(t('player.subsToast', { name: PC.streamLabel(r.stream) }));
           onDone(r);
         }).catch(function (e) { toast(t('toast.error', { msg: e.message })); });
-      });
+      }, res.length ? 2 : 0);
     }).catch(function (e) { toast(t('subsearch.failed', { msg: e.message })); });
+  }
+  // Plex Web's "Delete Subtitle": a track that is a separate file, after asking (the file goes from the server's disk)
+  function subDeleteFlow(it, label, onDone) {
+    var files = PC.subFiles(it);
+    pickList(t('subsearch.delTitle'), files.map(function (x) { return { label: label(x) }; }), -1, function (i) {
+      var x = files[i], name = label(x);
+      pickList(t('subsearch.delAsk', { name: name }), [{ label: t('subsearch.delNo') }, { label: t('subsearch.delYes') }], -1, function (k) {
+        if (k !== 1) return;
+        PC.subDelete(x).then(function () { toast(t('subsearch.deleted', { name: name })); onDone(); })
+          .catch(function (e) { toast(t('toast.error', { msg: e.message })); });
+      });
+    });
   }
 
   // ---------- "A continuación" queue: plays after what is playing, before the next episode ----------
@@ -2019,10 +2069,15 @@
             var opts = list.map(function (s) {
               return { label: menu.trackLabel(s, kind === 'audio' ? 'audio' : 'sub'), sub: s && kind !== 'audio' ? subOrigin(s, subs) : '' };
             });
-            if (kind !== 'audio') opts.push({ label: t('subsearch.open') }); // last: when none of the file's fits
+            // last, as in Plex Web: search online, and delete a subtitle that is a separate file
+            var canDel = kind !== 'audio' && PC.subFiles(it).length > 0;
+            if (kind !== 'audio') opts.push({ label: t('subsearch.open') });
+            if (canDel) opts.push({ label: t('subsearch.del') });
             pickList(kind === 'audio' ? t('menu.audio') : t('menu.subs'), opts, list.indexOf(sel), function (i) {
-              if (i === list.length) {
-                return subSearch(it, null, function () { PICKED[it.ratingKey] = 1; screen.dirty = false; screen.reload(); });
+              var again = function () { screen.dirty = false; screen.reload(); };
+              if (i === list.length) return subSearch(it, null, function () { PICKED[it.ratingKey] = 1; again(); });
+              if (i === list.length + 1 && canDel) {
+                return subDeleteFlow(it, function (x) { return menu.trackLabel(x, 'sub') + ' · ' + subOrigin(x, subs); }, again);
               }
               var s = list[i], q = { allParts: 1 };
               if (s === sel) return;
@@ -2630,6 +2685,20 @@
     },
 
     // --- changing tracks: saved on the server (like the official apps), then applied ---
+    // Plex Web's "Delete Subtitle" from the menu: the file goes from the server; if it was showing, subtitles go off
+    deleteSub: function (x) {
+      var self = this, key = this.item.ratingKey, name = menu.trackLabel(x, 'sub'), wasOn = this.sub && this.sub.id === x.id;
+      PC.subDelete(x).then(function () {
+        toast(t('subsearch.deleted', { name: name }));
+        if (!self.active || self.item.ratingKey !== key) return;
+        if (wasOn) return self.setStream('sub', null);
+        return api('/library/metadata/' + key, { includeMarkers: 1, includeChapters: 1 }).then(function (mc) {
+          var it = (mc.Metadata || [])[0];
+          if (!it || !self.active || self.item.ratingKey !== key) return;
+          self.item = it; self.part = ((it.Media || [])[0] || {}).Part ? it.Media[0].Part[0] : self.part;
+        });
+      }).catch(function (e) { toast(t('toast.error', { msg: e.message })); });
+    },
     // an online subtitle picked in the menu: the server downloads it, then it is shown like any other track
     fetchSub: function (res) {
       var self = this, key = this.item.ratingKey;
@@ -3124,6 +3193,7 @@
       this.rows = [
         { label: t('menu.subs'), value: this.trackLabel(pendS ? pendS.stream : p.sub, 'sub') + (pendS ? ' …' : ''), change: function (d) { menu.cycle('sub', d); } },
         { label: t('subsearch.open'), value: t('menu.castOpen'), open: function () { menu.openList('subsearch'); } },
+        PC.subFiles(p.item).length ? { label: t('subsearch.del'), value: t('menu.castOpen'), open: function () { menu.openList('subdel'); } } : null,
         { label: t('menu.audio'), value: this.trackLabel(pendA ? pendA.stream : p.selected(2), 'audio') + (pendA ? ' …' : ''), change: function (d) { menu.cycle('audio', d); } },
         { label: t('menu.playback'), value: p.forceMode === 'convert' ? t('menu.mode.convertTo', { q: p.q().label }) : modes[p.forceMode || 'auto'],
           open: function () { menu.openList('conv'); },
@@ -3179,6 +3249,7 @@
     openList: function (kind) {
       if (kind === 'eps' || kind === 'cast' || kind === 'info') return this.openAsync(kind);
       if (kind === 'subsearch') return this.openSubSearch();
+      if (kind === 'subdel') { this.list = { kind: 'subdel', items: PC.subFiles(player.item) }; this.li = 0; this.render(); return; }
       if (kind === 'chap') {
         this.list = { kind: 'chap', items: player.item.Chapter.slice() };
         this.li = player.chapterAt();
@@ -3219,14 +3290,18 @@
     // online subtitles for what is playing: results (best first) and, last, "search another language"
     openSubSearch: function (lang) {
       var self = this, key = player.item.ratingKey;
-      lang = lang || subSearchLang();
-      this.list = { kind: 'subsearch', lang: lang, items: [], loading: true };
+      this.list = { kind: 'subsearch', lang: lang || '', items: [], loading: true };
       this.li = 0;
       this.render();
-      PC.subSearch(player.item, lang).then(function (res) {
-        if (!self.open || !self.list || self.list.kind !== 'subsearch' || player.item.ratingKey !== key) return;
-        self.list = { kind: 'subsearch', lang: lang, items: res.concat([{ other: true }]) };
-        self.li = 0;
+      var stale = function () { return !self.open || !self.list || self.list.kind !== 'subsearch' || player.item.ratingKey !== key; };
+      (lang ? Promise.resolve(lang) : PC.subDefaultLang(subSearchLang())).then(function (l) {
+        if (stale()) return null;
+        lang = l; self.list.lang = l;
+        return PC.subSearch(player.item, { language: l });
+      }).then(function (res) {
+        if (!res || stale()) return;
+        self.list = { kind: 'subsearch', lang: lang, items: [{ lang: true }].concat(res.length ? res : [{ none: true }]) };
+        self.li = res.length ? 1 : 0;
         self.render();
       }).catch(function (e) { self.list = null; self.render(); toast(t('subsearch.failed', { msg: e.message })); });
     },
@@ -3234,11 +3309,14 @@
     infoLines: function () { var p = player; return PC.infoLines(p.item, p.part, p.selected(2)); },
     listLabel: function (kind, s) {
       if (kind === 'info') return s;
-      if (kind === 'sublang') return (s === this.list.from ? '✓ ' : '') + t('subsearch.lang.' + s);
+      if (kind === 'subdel') return this.trackLabel(s, 'sub');
+      if (kind === 'subdelask') return s.yes ? t('subsearch.delYes') : t('subsearch.delNo');
+      if (kind === 'sublang') return (s === this.list.from ? '✓ ' : '') + PC.subLangName(s);
       if (kind === 'subsearch') {
-        if (s.other) return t('subsearch.other');
-        var r = PC.subResult(s);
-        return r.label + (r.sub ? '  ·  ' + r.sub : '');
+        if (s.lang) return t('subsearch.langBtn', { v: PC.subLangName(this.list.lang) });
+        if (s.none) return t('subsearch.none', { lang: PC.subLangName(this.list.lang) });
+        var o = subResultOpt(s);
+        return o.label + (o.sub ? '  ·  ' + o.sub : '');
       }
       if (kind === 'eps') return (s.viewCount ? '✓ ' : '') + s.index + '. ' + s.title;
       if (kind === 'chap') {
@@ -3256,7 +3334,9 @@
         var l = this.list;
         n.appendChild(el('div', 'pm-title', l.kind === 'eps' ? t('menu.episodes') : l.kind === 'conv' ? t('menu.playback') : l.kind === 'chap' ? t('menu.chapters') : l.kind === 'info' ? t('menu.info')
           : l.kind === 'sublang' ? t('subsearch.pickLang')
-          : l.kind === 'subsearch' ? t(l.loading || l.items.length > 1 ? 'subsearch.title' : 'subsearch.none', { lang: t('subsearch.lang.' + l.lang) })
+          : l.kind === 'subdel' ? t('subsearch.delTitle')
+          : l.kind === 'subdelask' ? t('subsearch.delAsk', { name: this.trackLabel(l.stream, 'sub') })
+          : l.kind === 'subsearch' ? t('subsearch.title', { lang: l.lang ? PC.subLangName(l.lang) : '…' })
           : t('menu.cast')));
         if (l.loading) { n.appendChild(el('div', 'pm-row', t('menu.loading'))); return; }
         var from = Math.max(0, Math.min(this.li - 6, l.items.length - 13));
@@ -3298,13 +3378,22 @@
         else if (k === KEY.ENTER) {
           if (l.loading) return;
           var pick = l.items[this.li];
-          if (l.kind === 'subsearch' && pick && pick.other) {
-            this.list = { kind: 'sublang', from: l.lang, items: PC.SUB_LANGS.slice() };
-            this.li = Math.max(0, PC.SUB_LANGS.indexOf(l.lang));
+          if (l.kind === 'subsearch' && pick && pick.lang) {
+            var langs = PC.subLangs();
+            this.list = { kind: 'sublang', from: l.lang, items: langs };
+            this.li = Math.max(0, langs.indexOf(l.lang));
             this.render();
             return;
           }
           if (l.kind === 'sublang' && pick) { this.openSubSearch(pick); return; }
+          if (l.kind === 'subdel' && pick) { this.list = { kind: 'subdelask', stream: pick, items: [{}, { yes: true }] }; this.li = 0; this.render(); return; }
+          if (l.kind === 'subdelask') {
+            if (!pick || !pick.yes) { this.list = null; this.render(); return; }
+            this.hide();
+            player.deleteSub(l.stream);
+            return;
+          }
+          if (l.kind === 'subsearch' && pick && (pick.none || pick.downloaded)) { if (pick.downloaded) toast(t('subsearch.alreadyHere')); return; }
           this.hide();
           if (l.kind === 'subsearch' && pick) { player.fetchSub(pick); return; }
           if (l.kind === 'chap' && pick) { player.seekTo(pick.startTimeOffset || 0); return; }

@@ -5,7 +5,8 @@
  *
  *   var PC = PlexCore.make({ api: fn(path, params) -> Promise<MediaContainer>, t: fn(key, vars), hasText: fn(key),
  *                           caps: fn() -> { hdr, dv }, owned: fn() -> bool,
- *                           send: fn(method, path, params) -> Promise (rejects when the server says no) });
+ *                           send: fn(method, path, params) -> Promise (rejects when the server says no),
+ *                           profile: fn() -> Promise<plex.tv /api/v2/user/profile> (the account's subtitle preferences) });
  *
  * Texts come from the lang-*.js files both apps load (window.I18N), through the t() each app passes in.
  */
@@ -197,34 +198,78 @@
       });
     }
 
-    // Online subtitles: the server searches OpenSubtitles (its own agent, no account of ours) and downloads the one
-    // picked next to the video as an external track, already selected. lang is ISO 639-1 ('es', 'en').
-    var SUB_LANGS = ['es', 'en', 'pt', 'fr', 'it'];
-    function subSearch(it, lang) {
-      return api('/library/metadata/' + it.ratingKey + '/subtitles', { language: lang, hearingImpaired: 0, forced: 0 }).then(function (mc) {
-        // best score first (the server sends it as text), and the ones named after another title last
-        return (mc.Stream || []).map(function (s) { s.otherTitle = !matchesTitle(s, it); return s; }).sort(function (a, b) {
-          return (a.otherTitle ? 1 : 0) - (b.otherTitle ? 1 : 0) || (+b.score || 0) - (+a.score || 0);
-        });
+    // Online subtitles, the way Plex Web does them (its SubtitlesModal): the server searches OpenSubtitles with the
+    // account's subtitle preferences (language, hearing impaired, forced), optionally under another title, and
+    // downloads the picked one next to the video as an external track, already selected.
+    // Plex Web's language list (ISO 639-1, a few regional), shown by name (sublang.* texts)
+    var SUB_LANGS = ['af', 'sq', 'ar', 'an', 'hy', 'az', 'eu', 'be', 'bn', 'bs', 'br', 'bg', 'my', 'ca', 'zh', 'zh-TW', 'cs', 'da', 'nl', 'en',
+      'en-GB', 'eo', 'et', 'fi', 'fr', 'fr-CA', 'ka', 'de', 'gl', 'el', 'he', 'hi', 'hr', 'hu', 'is', 'id', 'it', 'ja', 'kn', 'kk', 'km', 'ko',
+      'ku', 'lv', 'lt', 'lb', 'mk', 'ml', 'ms', 'mn', 'no', 'oc', 'fa', 'pl', 'pt', 'pt-BR', 'ro', 'ru', 'sr', 'si', 'sk', 'sl', 'es', 'sw',
+      'sv', 'ta', 'te', 'tl', 'th', 'tr', 'uk', 'ur', 'vi'];
+    function subLangName(code) { return d.hasText && d.hasText('sublang.' + code) ? t('sublang.' + code) : code; }
+    // the list sorted by name in the UI language
+    function subLangs() {
+      return SUB_LANGS.slice().sort(function (a, b) { return subLangName(a).localeCompare(subLangName(b)); });
+    }
+    // the account's subtitle preferences (plex.tv profile), asked once; {} when it can't be had
+    var PROFILE = null;
+    function subProfile() {
+      if (!PROFILE) PROFILE = (d.profile ? d.profile() : Promise.resolve({})).then(function (p) { return p || {}; }, function () { PROFILE = null; return {}; });
+      return PROFILE;
+    }
+    // where a search starts: the account's subtitle language (Plex Web's rule: itself, its base language, else English),
+    // or the app's own when there is no account answer
+    function subLangFor(code) {
+      if (!code) return '';
+      if (SUB_LANGS.indexOf(code) >= 0) return code;
+      var base = String(code).split('-')[0].toLowerCase();
+      return SUB_LANGS.indexOf(base) >= 0 ? base : 'en';
+    }
+    function subDefaultLang(fallback) {
+      return subProfile().then(function (p) { return subLangFor(p.defaultSubtitleLanguage) || subLangFor(fallback) || 'en'; });
+    }
+    // o: { language, title }; title empty = the item's own
+    function subSearch(it, o) {
+      return subProfile().then(function (p) {
+        var q = { language: o.language };
+        if (o.title) q.title = o.title;
+        if (p.defaultSubtitleAccessibility != null) q.hearingImpaired = p.defaultSubtitleAccessibility;
+        if (p.defaultSubtitleForced != null) q.forced = p.defaultSubtitleForced;
+        return api('/library/metadata/' + it.ratingKey + '/subtitles', q);
+      }).then(function (mc) {
+        // the server's order (best score first); the ones named after another title go last, flagged
+        var want = squash(o.title || it.grandparentTitle || it.title);
+        var list = (mc.Stream || []).map(function (s, i) { s.otherTitle = !matchesTitle(s, want); s._i = i; return s; });
+        return list.sort(function (a, b) { return (a.otherTitle ? 1 : 0) - (b.otherTitle ? 1 : 0) || a._i - b._i; });
       });
     }
-    // OpenSubtitles sometimes answers with another show's file: its name doesn't carry this show's or movie's
+    // OpenSubtitles sometimes answers with another show's file: its name doesn't carry the searched title
     function squash(x) { return String(x || '').toLowerCase().replace(/\(\d{4}\)/g, '').replace(/[^a-z0-9]/g, ''); }
-    function matchesTitle(s, it) {
-      var want = squash(it.grandparentTitle || it.title), got = squash(s.title);
+    function matchesTitle(s, want) {
+      var got = squash(s.title);
       return !want || !got || got.indexOf(want) >= 0 || got.indexOf(want.replace(/^the/, '')) >= 0;
     }
-    // what a result shows: its file name (says which release it fits) and where it comes from
+    // what a result shows, as in Plex Web: its title (the release it fits), the track name under it, the score with a
+    // star when it is a perfect match, and whether it is already downloaded
     function subResult(s) {
-      var name = String(s.title || s.displayTitle || s.extendedDisplayTitle || '').replace(/\.(srt|ass|ssa|vtt|sub)$/i, '');
-      return { label: name || streamLabel(s), sub: [s.otherTitle ? t('subsearch.otherTitle') : '', s.providerTitle, s.hearingImpaired ? 'SDH' : '',
-        s.forced ? t('subsearch.forced') : ''].filter(Boolean).join(' · ') };
+      var name = String(s.title || s.displayTitle || '').replace(/\.(srt|ass|ssa|vtt|sub)$/i, '');
+      return { label: name || streamLabel(s), sub: [s.otherTitle ? t('subsearch.otherTitle') : '', s.displayTitle, s.providerTitle]
+        .filter(Boolean).join(' · '), score: s.score != null && s.score !== '' ? String(Math.round(+s.score)) : '',
+        perfect: !!s.perfectMatch, downloaded: !!s.downloaded };
     }
-    // download one; resolves with the refreshed item and its new track once the server has added it (a second or two)
+    // the file name a search runs under by default (Plex Web shows it, cut to 55 characters, as the title placeholder)
+    function subFileName(it) {
+      var f = String((partOf(it) || {}).file || '').split(/[\\/]/).pop();
+      return f.length > 55 ? f.slice(0, 26) + '…' + f.slice(-26) : f;
+    }
+    // download one, sending what Plex Web sends; resolves with the refreshed item and its new track once the server
+    // has added it (a second or two)
     function subFetch(it, s) {
       var key = it.ratingKey, had = {};
       streams(partOf(it), 3).forEach(function (x) { had[x.id] = 1; });
-      return d.send('PUT', '/library/metadata/' + key + '/subtitles', { key: s.key }).then(function () {
+      var q = { key: s.key, codec: s.codec, language: s.languageCode, hearingImpaired: s.hearingImpaired ? 1 : 0,
+        forced: s.forced ? 1 : 0, providerTitle: s.providerTitle };
+      return d.send('PUT', '/library/metadata/' + key + '/subtitles', q).then(function () {
         return new Promise(function (ok, fail) {
           var tries = 0;
           (function poll() {
@@ -239,8 +284,13 @@
         });
       });
     }
+    // subtitle tracks that are a separate file: the ones Plex Web offers to delete ("Delete Subtitle")
+    function subFiles(it) { return streams(partOf(it), 3).filter(function (x) { return !!x.key; }); }
+    // deletes the file from the server's disk (Plex Web asks first: so must the apps)
+    function subDelete(s) { return d.send('DELETE', s.key); }
 
-    return { home: home, fmtTime: fmtTime, SUB_LANGS: SUB_LANGS, subSearch: subSearch, subResult: subResult, subFetch: subFetch, fmtDate: fmtDate, partOf: partOf, streams: streams, selected: selected, isImageSub: isImageSub,
+    return { home: home, fmtTime: fmtTime, SUB_LANGS: SUB_LANGS, subLangs: subLangs, subLangName: subLangName, subDefaultLang: subDefaultLang, subSearch: subSearch,
+      subResult: subResult, subFileName: subFileName, subFetch: subFetch, subFiles: subFiles, subDelete: subDelete, fmtDate: fmtDate, partOf: partOf, streams: streams, selected: selected, isImageSub: isImageSub,
       hdrInfo: hdrInfo, langName: langName, streamLabel: streamLabel, audioCodecName: audioCodecName, channelsLabel: channelsLabel,
       resolutionLabel: resolutionLabel, resumeAt: resumeAt, nextToWatch: nextToWatch, playable: playable, neighbors: neighbors,
       QUALITIES: QUALITIES, fxSupported: fxSupported, fxParams: fxParams, infoLines: infoLines, decisionLines: decisionLines

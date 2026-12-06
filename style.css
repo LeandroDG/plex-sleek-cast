@@ -179,3 +179,14 @@ h2 { margin: 18px 14px 8px; font-size: 17px; color: var(--dim); font-weight: 500
 .card .badge { position: absolute; top: 6px; right: 6px; min-width: 22px; padding: 1px 6px; border-radius: 6px; background: var(--acc); color: #111; font-size: 12px; font-weight: 700; text-align: center; }
 #view:empty::before, .grid:empty::before { content: ''; display: block; width: 36px; height: 36px; margin: 64px auto; border: 4px solid rgba(255,255,255,.15); border-top-color: var(--acc); border-radius: 50%; animation: spin 0.9s linear infinite; }
 .grid:empty { display: block; }
+
+/* online subtitle search (as in Plex Web): language and title on top, score on the right of each result */
+.ss-bar { display: flex; gap: 8px; margin: 4px 0 2px; }
+.ss-bar select, .ss-bar input { padding: 9px 10px; border-radius: 6px; background: var(--card); color: var(--fg); border: 0; font: inherit; font-size: 14px; min-width: 0; }
+.ss-bar select { flex: 0 0 40%; }
+.ss-bar input { flex: 1; }
+.send-opt .so-n { display: flex; gap: 10px; align-items: baseline; }
+.send-opt .ss-name { flex: 1; word-break: break-word; }
+.send-opt .ss-score { color: var(--dim); font-weight: 400; font-size: 13px; white-space: nowrap; }
+.sub-del { color: var(--dim); }
+.btn.danger { background: var(--err); color: #fff; }
