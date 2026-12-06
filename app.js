@@ -1382,9 +1382,13 @@
       // heartbeat: the relay answers "ping" by itself; no answer in a while means the socket died quietly (wifi change,
       // phone asleep): close it so it reconnects
       clearInterval(t.beat);
+      var pingAt = 0, missed = 0; t.pongAt = 0;
       t.beat = setInterval(function () {
         if (t.ws !== ws || ws.readyState !== 1) { clearInterval(t.beat); return; }
-        if (Date.now() - t.pongAt > 70000) { remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': sin respuesta del relay, reconectando'); clearInterval(t.beat); try { ws.close(); } catch (e) {} if (t.ws === ws) ws.onclose({ code: 4000 }); return; }
+        // closed only after a first pong and two unanswered pings in a row (a paused page or an old relay never kills it)
+        if (pingAt) missed = (t.pongAt || 0) >= pingAt ? 0 : missed + 1;
+        pingAt = Date.now();
+        if (t.pongAt && missed >= 2) { remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': sin respuesta del relay, reconectando'); clearInterval(t.beat); try { ws.close(); } catch (e) {} if (t.ws === ws) ws.onclose({ code: 4000 }); return; }
         try { ws.send('ping'); } catch (e) {}
       }, 25000);
     };
@@ -1533,13 +1537,14 @@
     if (until > Date.now()) return;
     setTimeout(function () {
       fetch(RELAY.replace(/^ws/, 'http') + '/lobby-info?k=' + k, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
-        if (!j.proxy || (j.peers || 0) > 1 || $('newtv')) return;
+        if (!j.proxy || (j.peers || 0) > 1 || $('newtv') || TVS.length || $('sheet') || NOW || HERE) return;
         lobLog('el relay ve este celular por un proxy (Private Relay?) y está solo en el lobby');
         proxyNotice();
       }).catch(function () {});
     }, 20000);
   }
   function proxyNotice() {
+    localStorage.setItem('ps.proxyTip', String(Date.now() + 7 * 864e5));
     var pop = popup('sheet', 'No encuentro las teles de tu casa'), box = pop.box;
     var ios = /iPhone|iPad/.test(navigator.userAgent);
     [ios ? 'Tu iPhone usa iCloud Private Relay: Safari sale a internet por otra red y por eso no ve las teles de la casa.'
@@ -1730,20 +1735,23 @@
     // playing something else), otherwise the one the bar shows
     var dest = tvTarget(), onTvNow = dest ? (tvPlaying(dest) ? dest : null) : (tvMode() ? TVC : null);
     if (dest || onTvNow) option('Este celular', onTvNow ? 'Seguir acá lo que se ve en ' + onTvNow.name : 'Ver acá en vez de en ' + dest.name, true, function () {
-      setTarget(null); close();
+      close();
       // playing on a TV: go on here from the same point, and only then stop it there
       if (onTvNow && onTvNow.st && onTvNow.st.rk) {
         var tv = onTvNow, rk = tv.st.rk, pos = tvPos(tv.st, tv.stAt);
         if (tv.st.srv && SRV && tv.st.srv !== SRV.id) { toast(tv.name + ' reproduce algo de otro servidor: no se puede seguir acá.'); return; }
-        remoteLog('enviar', 'pasar de ' + tv.name + ' a este celular · rk ' + rk + ' · ' + Math.round(pos / 1000) + 's');
+        remoteLog('enviar', 'pasar de ' + tv.name + ' a este celular');
         api('/library/metadata/' + rk).then(function (mc) {
           var full = (mc.Metadata || [])[0];
           if (!full) throw new Error('no encontrado');
-          tvSend(tv, { c: 'stop' }); tv.st.a = 0; tv.stoppedRk = String(rk); tv.stoppedAt = Date.now(); tvChanged(tv);
+          if (!tvSend(tv, { c: 'stop' })) throw new Error('se cortó la conexión con ' + tv.name);
+          setTarget(null);
+          tv.st.a = 0; tv.stoppedRk = String(rk); tv.stoppedAt = Date.now(); tvChanged(tv);
           playHere(full, pos);
         }).catch(function (e) { toast('No se pudo seguir acá: ' + e.message); });
         return;
       }
+      setTarget(null);
       toast('Listo: se ve en este celular.'); if (CUR_ITEM) render();
     });
     if (dest || onTvNow) option('Desconectar', onTvNow ? onTvNow.name + ' sigue reproduciendo; este celular deja de manejarla' : 'Dejar de mandar a ' + dest.name, true, function () {
@@ -1758,9 +1766,13 @@
     TVS.forEach(function (t) {
       option(t.name + (dest === t ? ' ✓' : ''), (t.model ? t.model + '\n' : '') + (t.online ? (tvPlaying(t) ? 'Plex Sleek abierto · reproduciendo ' + (t.st.title || '') : 'Plex Sleek abierto') : 'App cerrada: abrila en la tele'),
         t.online, function () {
-          remoteLog('enviar', t.name + ' ' + t.room.slice(0, 6) + ' · online ' + !!t.online + ' · ws ' + (t.ws ? t.ws.readyState : 'no') + ' · estado ' + (t.stAt ? Math.round((Date.now() - t.stAt) / 1000) + 's' : 'nunca') + ' · item ' + (it ? it.ratingKey : 'no') + ' · ' + Date.now());
+          remoteLog('enviar', t.name + ' ' + t.room.slice(0, 6) + ' · online ' + !!t.online + ' · ws ' + (t.ws ? t.ws.readyState : 'no') + ' · estado ' + (t.stAt ? Math.round((Date.now() - t.stAt) / 1000) + 's' : 'nunca') + ' · ' + (it ? 'con item' : 'sin item'));
           if (!t.online) { toast('Abrí Plex Sleek en la tele ' + t.name + ' y probá de nuevo.'); return; }
-          if (it && t.room === DETACHED && tvPlaying(t)) { setTarget(t); TVC = t; close(); tvChanged(t); openCtl('tv'); return; }
+          if (it && t.room === DETACHED && tvPlaying(t)) {
+            setTarget(t); TVC = t; close(); tvChanged(t); openCtl('tv');
+            toast('Volviste a manejar ' + t.name + ' sin cambiar lo que está viendo. Para mandar esto, tocá Ver en ' + t.name + '.');
+            return;
+          }
           if (!it) {
             setTarget(t); close();
             if (tvPlaying(t)) { TVC = t; openCtl('tv'); }
