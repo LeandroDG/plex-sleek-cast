@@ -1,0 +1,290 @@
+/* Target: webOS 4.5 (Chromium 53). No CSS grid, no gap on flex. Keep effects cheap. */
+/* same colours as the phone app (mobile/style.css) */
+:root { --bg:#0b0b0d; --fg:#f2f2f2; --dim:#9a9aa2; --acc:#e5a00d; --card:#1c1c21; --raised:#26262c; --err:#ff6b5e; --ok:#2e9d4f; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); color: var(--fg);
+  font-family: "LG Smart UI", "Museo Sans", Arial, sans-serif; }
+.hidden { display: none !important; }
+
+#screen { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; }
+#page { position: absolute; left: 0; top: 0; width: 100%; padding: 50px 0 80px 80px; will-change: transform; }
+h1 { font-size: 44px; font-weight: 600; margin-bottom: 24px; }
+.sub { color: var(--dim); font-size: 26px; margin: -14px 0 24px; }
+
+.row { margin-bottom: 36px; }
+.row-title { font-size: 30px; margin-bottom: 14px; color: var(--dim); }
+.strip { position: relative; height: 410px; overflow: hidden; }
+.strip.wide { height: 260px; }
+.strip-inner { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; }
+.grid { width: 1760px; }
+.grid-row { white-space: nowrap; height: 410px; margin-bottom: 20px; }
+.vgrid { position: relative; }
+.vgrid .grid-row { position: absolute; left: 0; margin: 0; }
+
+.card { display: inline-block; vertical-align: top; width: 200px; margin-right: 24px; white-space: normal; }
+.card .img { width: 200px; height: 300px; background: #1c1c21; border-radius: 6px; background-size: cover; background-position: center; border: 4px solid transparent; position: relative; }
+.wide .card, .card.wide { width: 320px; }
+.wide .card .img, .card.wide .img { width: 320px; height: 180px; }
+.card .t { font-size: 22px; line-height: 28px; margin-top: 8px; max-height: 84px; overflow: hidden; color: var(--dim);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.card .t.two { display: block; }
+.card.focus .img { border-color: var(--acc); }
+.card.focus .t { color: var(--fg); }
+.card .t .l { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-height: 56px; }
+.card .t .l + .l { -webkit-line-clamp: 1; max-height: 28px; }
+.card .t .l:first-child:nth-last-child(3) { -webkit-line-clamp: 1; max-height: 28px; } /* three lines (history): one each */
+.prog { position: absolute; left: 0; bottom: 0; height: 6px; background: var(--acc); }
+.lib-name { position: absolute; left: 0; right: 0; top: 120px; text-align: center; font-size: 30px; font-weight: 600; padding: 0 10px; }
+.badge { position: absolute; right: 6px; top: 6px; background: var(--acc); color: #000; font-size: 18px; padding: 2px 8px; border-radius: 4px; }
+
+.detail { display: flex; }
+.detail .poster { width: 360px; height: 540px; border-radius: 8px; background: #1c1c21 center/cover; flex: none; margin-right: 50px; }
+.detail .info { width: 1300px; }
+.detail .meta { color: var(--dim); font-size: 26px; margin-bottom: 20px; }
+.detail .summary { font-size: 26px; line-height: 1.4; max-height: 300px; overflow: hidden; margin-bottom: 30px; }
+.btn { display: inline-block; font-size: 28px; padding: 14px 34px; margin-right: 20px; border-radius: 6px; background: #26262c; border: 3px solid transparent; }
+.btn.focus { background: var(--acc); color: #000; }
+
+#toast { position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); background: rgba(0,0,0,.85); padding: 14px 30px; border-radius: 8px; font-size: 26px; display: none; }
+
+#player { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #000; z-index: 10; }
+#video { width: 1920px; height: 1080px; }
+#subs { position: absolute; left: 80px; right: 80px; bottom: 70px; text-align: center; pointer-events: none; line-height: 1.25; white-space: pre-line; font-family: "Tizen Sans", "LG Smart UI", "Segoe UI", Arial, sans-serif; font-weight: 600; }
+#subs.top { bottom: auto; top: 60px; }
+#subs span { padding: 0 8px; }
+#osd { position: absolute; left: 0; bottom: 0; width: 100%; padding: 40px 80px 60px; background: linear-gradient(transparent, rgba(0,0,0,.85)); }
+#osd-title { font-size: 32px; margin-bottom: 16px; }
+#osd-bar { height: 8px; background: rgba(255,255,255,.25); border-radius: 4px; }
+#osd-fill { height: 8px; background: var(--acc); border-radius: 4px; width: 0; transition: width .15s linear; }
+#osd-time { font-size: 24px; margin-top: 12px; color: var(--dim); }
+#spinner { position: absolute; left: 920px; top: 500px; width: 80px; height: 80px; border: 8px solid rgba(255,255,255,.2); border-top-color: var(--acc); border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#skip-btn { position: absolute; right: 80px; bottom: 220px; background: rgba(20,20,24,.92); border: 3px solid var(--acc); color: #fff; font-size: 30px; padding: 16px 34px; border-radius: 8px; }
+#skip-btn .key { display: inline-block; margin-left: 14px; padding: 2px 12px; border: 2px solid currentColor; border-radius: 6px; font-size: 22px; font-weight: 700; vertical-align: middle; }
+#countdown { position: absolute; left: 80px; right: 80px; bottom: 200px; background: rgba(20,20,24,.92); font-size: 32px; padding: 24px 34px; border-radius: 8px; border-left: 8px solid var(--acc); }
+#pmenu { position: absolute; right: 0; top: 0; bottom: 0; width: 760px; background: rgba(12,12,15,.94); padding: 40px 40px; overflow: hidden; }
+.pm-title { font-size: 34px; color: var(--dim); margin-bottom: 26px; }
+.pm-row { font-size: 27px; padding: 11px 22px; border-radius: 6px; margin-bottom: 6px; border: 3px solid transparent; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pm-row.focus { background: #26262c; border-color: var(--acc); }
+.pm-l { display: inline-block; width: 280px; color: var(--dim); vertical-align: top; }
+.pm-row.focus .pm-l { color: #fff; }
+.pm-v { display: inline-block; width: 330px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+video::cue { font-size: 46px; background: rgba(0,0,0,.6); }
+
+/* 0.5: nav / filters / search / cast */
+.navbar { white-space: nowrap; margin-bottom: 30px; }
+.navbar.filters { margin: -6px 0 24px; }
+.navbar.filters .btn { font-size: 24px; padding: 10px 26px; }
+.badge.ok { background: #2e9d4f; color: #fff; }
+.card.person .img { width: 200px; height: 200px; border-radius: 100px; }
+.card.person .t { white-space: pre-line; height: 90px; }
+.show-summary { font-size: 24px; line-height: 1.4; color: var(--dim); width: 1500px; max-height: 100px; overflow: hidden; margin: -10px 0 24px; }
+.genres .navbar { margin-bottom: 14px; }
+.genres .btn { width: 270px; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+.query { font-size: 40px; padding: 14px 24px; background: #1c1c21; border-radius: 8px; width: 1000px; margin-bottom: 20px; min-height: 76px; }
+.kb { margin-bottom: 30px; }
+.kb .navbar { margin-bottom: 10px; }
+.kb .btn { width: 84px; padding: 12px 0; text-align: center; margin-right: 10px; font-size: 30px; }
+.kb .kb-row:last-child .btn { width: 200px; font-size: 26px; }
+
+/* 0.6: login / trickplay / pause screen */
+.login { margin-top: 40px; }
+.qr { display: inline-block; vertical-align: middle; width: 360px; height: 360px; background: #000 center/contain no-repeat; border: 20px solid #000; /* plex sends white modules on transparent */ border-radius: 12px; margin-right: 70px; }
+.login-txt { display: inline-block; vertical-align: middle; }
+.login-url { font-size: 64px; font-weight: 600; color: var(--acc); margin: 6px 0 30px; }
+.login-code { font-size: 120px; font-weight: 700; letter-spacing: 24px; margin-top: 10px; }
+#trick { position: absolute; bottom: 190px; width: 320px; height: 180px; background: #000 center/cover; border: 3px solid var(--acc); border-radius: 6px;
+  transition: left .15s linear; }
+#pausebox { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: linear-gradient(90deg, rgba(0,0,0,.88) 0%, rgba(0,0,0,.6) 60%, rgba(0,0,0,.3) 100%); padding: 260px 120px 0; }
+.pb-kicker { font-size: 28px; color: var(--acc); margin-bottom: 14px; }
+.pb-title { font-size: 64px; font-weight: 600; margin-bottom: 10px; }
+.pb-sub { font-size: 32px; color: var(--dim); margin-bottom: 26px; }
+.pb-sum { font-size: 28px; line-height: 1.45; width: 1100px; max-height: 330px; overflow: hidden; }
+.pb-actions { margin-top: 44px; }
+.pb-btn { display: inline-block; font-size: 28px; padding: 14px 34px; margin-right: 18px; border-radius: 8px; background: rgba(255,255,255,.12); }
+.pb-btn.focus { background: var(--acc); color: #000; }
+.pb-next { font-size: 24px; color: var(--dim); margin-top: 20px; }
+
+/* 0.7: shared-server libraries */
+.badge.srv { left: 6px; right: auto; top: auto; bottom: 6px; background: #3a3a44; color: #ddd; max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pm-status { padding: 4px 22px 18px; margin-bottom: 14px; border-bottom: 2px solid #26262c; }
+.pm-s1, .pm-s2 { font-size: 24px; color: #ddd; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-s3 { font-size: 24px; color: var(--dim); }
+.pm-s3.hdr { color: #ffd400; }
+.settings .navbar { margin-bottom: 14px; }
+.settings .btn { min-width: 760px; }
+
+/* 0.7: home hero */
+.home .hero { position: absolute; left: 0; top: 0; width: 1920px; height: 600px; overflow: hidden; }
+.hero-art { position: absolute; right: 0; top: 0; width: 1300px; height: 640px; background: #111 center/cover no-repeat; }
+.hero-art:after { content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+  background: linear-gradient(90deg, #0b0b0d 0%, rgba(11,11,13,.75) 30%, rgba(11,11,13,0) 65%), linear-gradient(0deg, #0b0b0d 0%, rgba(11,11,13,0) 40%); }
+.hero-info { position: absolute; left: 80px; top: 60px; width: 960px; }
+.hero-title { font-size: 60px; font-weight: 700; margin-bottom: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-meta { font-size: 26px; color: #ccc; margin-bottom: 8px; }
+.hero-left { display: inline-block; margin-left: 16px; padding: 2px 12px; border: 2px solid var(--acc); border-radius: 6px; color: var(--acc); font-size: 22px; }
+.hero-genres { font-size: 24px; color: var(--dim); margin-bottom: 14px; }
+.hero-sum { font-size: 26px; line-height: 1.4; color: #ddd; max-height: 146px; overflow: hidden; }
+.home-rows { position: absolute; left: 0; right: 0; top: 520px; bottom: 0; overflow: hidden; }
+.home-rows #page { padding-top: 10px; }
+
+/* service logo on Discover cards (Netflix, Prime...) */
+.badge.svc { width: 52px; height: 52px; padding: 0; border-radius: 10px; background: #222 center/cover no-repeat; color: #fff; font-size: 14px; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,.6); }
+.card.person .img { position: relative; overflow: hidden; }
+.card.person .initials { position: absolute; left: 0; top: 0; right: 0; bottom: 0; line-height: 200px; text-align: center; font-size: 60px; font-weight: 600; color: #6a6a75; }
+.card.person .img { background-color: #26262c; }
+/* ficha: ratings, progress under the poster, track pickers, reviews, where to watch */
+.ratings { display: flex; align-items: center; margin: -6px 0 22px; }
+.rt { display: inline-flex; align-items: center; margin-right: 30px; font-size: 26px; font-weight: 600; }
+.rt-logo { margin-right: 10px; }
+.rt-logo.imdb { background: #f5c518; color: #000; font-weight: 800; font-size: 19px; padding: 2px 7px; border-radius: 4px; letter-spacing: -.5px; }
+.rt-logo.tmdb { background: linear-gradient(90deg, #90cea1, #01b4e4); color: #0d253f; font-weight: 800; font-size: 17px; padding: 3px 7px; border-radius: 4px; }
+.rt-logo.svg svg { width: 30px; height: 30px; display: block; }
+.poster-col { flex: none; width: 360px; margin-right: 50px; }
+.poster-col .poster { margin-right: 0; position: relative; overflow: hidden; }
+.poster .pbar { position: absolute; left: 0; bottom: 0; height: 8px; background: var(--acc); }
+.poster .ptrack { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; background: rgba(0,0,0,.55); }
+.poster-left { text-align: center; color: var(--dim); font-size: 24px; margin-top: 14px; }
+.tracks { margin: 0 0 26px; font-size: 24px; }
+.tracks .tk-v { color: var(--dim); margin-bottom: 14px; }
+.tracks .tk-v b { color: var(--fg); font-weight: 600; margin-left: 10px; }
+.tracks .btn { font-size: 22px; padding: 9px 22px; max-width: 560px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
+.tracks .btn .tk-l { color: var(--dim); margin-right: 10px; }
+.tracks .btn.focus .tk-l { color: rgba(0,0,0,.6); }
+.picklist { width: 1100px; }
+.pick-row { margin-bottom: 12px; }
+.btn.pick { display: block; margin: 0; font-size: 28px; padding: 16px 30px; }
+.btn.pick.on { color: var(--acc); }
+.btn.pick.on.focus { color: #000; }
+.btn.pick .pk-s { float: right; color: var(--dim); font-size: 24px; margin-top: 2px; }
+.btn.pick.focus .pk-s { color: rgba(0,0,0,.6); }
+.card.review { width: 560px; }
+.card.review .rv { width: 560px; height: 230px; box-sizing: border-box; padding: 22px 26px; background: #1c1c21; border-radius: 8px; border: 4px solid transparent; overflow: hidden; }
+.card.review.focus .rv { border-color: var(--acc); }
+.rv-head { display: flex; align-items: center; margin-bottom: 12px; font-size: 22px; color: var(--dim); }
+.rv-head .rt-logo.svg svg { width: 26px; height: 26px; }
+.rv-head b { color: var(--fg); margin-right: 8px; font-weight: 600; }
+.rv-text { font-size: 23px; line-height: 1.35; max-height: 125px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.review-full { width: 1300px; font-size: 32px; line-height: 1.45; margin-top: 20px; }
+.strip.reviews { height: 250px; }
+.where .btn { font-size: 24px; padding: 11px 26px; }
+.btn.liked { color: #ff5a78; }
+.btn.liked.focus { color: #8a0018; }
+.btn.sm { font-size: 22px; padding: 11px 20px; margin-right: 12px; color: #ccc; }
+.btn.sm.focus { color: #000; }
+.detail { margin-bottom: 44px; }
+.detail .info > .btn { margin-bottom: 26px; vertical-align: middle; }
+.tracks .tk-v { display: inline-block; margin: 0 34px 0 0; vertical-align: middle; }
+/* review pass (Fable): legibility at 3 m, no wrapping actions, subs clear of the OSD and menu */
+.detail .info { width: 1430px; }
+.detail .summary { max-width: 1300px; }
+.detail .actions { white-space: nowrap; margin-bottom: 26px; }
+.detail .actions .btn { vertical-align: middle; margin-bottom: 0; }
+.btn.sm { font-size: 24px; padding: 11px 18px; }
+.tracks .btn { font-size: 24px; }
+.poster-left.seen { margin-top: 8px; font-size: 22px; }
+.rv-head { font-size: 24px; }
+.rv-text { font-size: 26px; max-height: 140px; }
+.card.review, .card.review .rv { width: 620px; }
+.card.review .rv { height: 250px; }
+.strip.reviews { height: 270px; }
+.where .navbar { margin-bottom: 0; }
+.detail-art { position: absolute; left: 0; top: 0; width: 1920px; height: 900px; background: center top/cover no-repeat; opacity: .22; pointer-events: none; z-index: -1; }
+.detail-art:after { content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: linear-gradient(to bottom, rgba(11,11,13,0) 30%, var(--bg) 100%), linear-gradient(to right, var(--bg) 0, rgba(11,11,13,.4) 50%, rgba(11,11,13,0) 100%); }
+.pm-a { visibility: hidden; }
+.pm-row.focus .pm-a { visibility: visible; color: var(--acc); }
+.pm-o { display: inline-block; width: 12px; height: 12px; margin-left: 14px; border-top: 3px solid var(--dim); border-right: 3px solid var(--dim); -webkit-transform: rotate(45deg); transform: rotate(45deg); vertical-align: middle; }
+.pm-l { width: 240px; }
+.pm-v { width: 380px; }
+#subs.osd { bottom: 230px; }
+#subs.menu { right: 840px; }
+#subs.osd { bottom: 250px; }
+#subs.trick { bottom: 410px; }
+#subs.top.osd, #subs.top.trick { bottom: auto; }
+.pm-l { width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-v { width: 340px; }
+/* the ◀ sits in a fixed gutter so every value starts at the same place, arrows shown or not */
+.pm-v { position: relative; padding-left: 34px; box-sizing: border-box; }
+.pm-al { position: absolute; left: 0; top: 0; }
+
+/* screensaver: crossfading library backdrops, title bottom left, clock top right */
+#saver { position: fixed; left: 0; top: 0; width: 1920px; height: 1080px; background: #000; z-index: 900; overflow: hidden; }
+#saver.hidden { display: none; }
+#saver .sv-img { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background-size: cover; background-position: center; opacity: 0; transition: opacity 2s; }
+#saver .sv-img.on { opacity: 1; }
+#saver .sv-cap { position: absolute; left: 90px; bottom: 80px; text-shadow: 0 2px 10px rgba(0,0,0,.9); transition: opacity 1s; }
+#saver .sv-title { font-size: 56px; font-weight: 600; }
+#saver .sv-sub { font-size: 30px; color: #ddd; margin-top: 8px; }
+#saver .sv-clock { position: absolute; right: 90px; top: 60px; font-size: 64px; font-weight: 300; text-shadow: 0 2px 10px rgba(0,0,0,.9); }
+
+/* Personalizar inicio */
+.home-edit .navbar { margin-bottom: 14px; }
+.home-edit .navbar .btn:first-child { width: 760px; overflow: hidden; text-overflow: ellipsis; }
+.home-edit .navbar.off .btn:first-child { color: #777; }
+
+/* clock and caption take turns in the four corners, one per slide */
+#saver.sv-pos1 .sv-clock { right: auto; left: 90px; }
+#saver.sv-pos1 .sv-cap, #saver.sv-pos2 .sv-cap { left: auto; right: 90px; text-align: right; }
+#saver.sv-pos2 .sv-clock { top: auto; bottom: 80px; right: auto; left: 90px; }
+#saver.sv-pos2 .sv-cap { bottom: auto; top: 60px; }
+#saver.sv-pos3 .sv-clock { top: auto; bottom: 80px; }
+#saver.sv-pos3 .sv-cap { bottom: auto; top: 60px; }
+
+/* player menu open: the picture shrinks into the space left of the menu (1920 - 760 wide, 16:9, centred) */
+#video { transition: width .25s, height .25s, margin-top .25s; }
+#player.menu-open #video { width: 1160px; height: 652px; margin-top: 214px; }
+
+/* screensaver over a paused video: darker picture, the caption is the point */
+#saver.sv-paused .sv-img.on { opacity: .55; }
+
+/* paused screensaver slides (poster, scenes so far, cast), centred over the dimmed backdrop */
+#saver.sv-dim .sv-img.on { opacity: .25; }
+#saver .sv-panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-shadow: 0 2px 8px rgba(0,0,0,.9); }
+#saver .sv-panel.art { display: none; }
+#saver .sv-panel.poster { display: flex; align-items: center; width: 1320px; }
+#saver .sv-poster { width: 360px; height: 540px; flex: none; background-size: cover; border-radius: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.7); }
+#saver .sv-text { margin-left: 60px; }
+#saver .sv-tagline { font-size: 40px; font-style: italic; margin-bottom: 24px; }
+#saver .sv-sum { font-size: 30px; line-height: 1.45; color: #ddd; white-space: normal; }
+#saver .sv-head { font-size: 34px; color: #bbb; margin-bottom: 26px; text-align: center; }
+#saver .sv-scenes { width: 1520px; white-space: normal; text-align: center; }
+#saver .sv-frame { display: inline-block; width: 480px; height: 270px; margin: 10px; background-size: cover; background-color: #111; border-radius: 8px; }
+#saver .sv-cast { white-space: nowrap; text-align: center; }
+#saver .sv-person { display: inline-block; width: 220px; margin: 0 14px; vertical-align: top; white-space: normal; }
+#saver .sv-photo { width: 200px; height: 200px; margin: 0 auto 16px; border-radius: 50%; background-size: cover; background-position: center top; background-color: #222; }
+#saver .sv-name { font-size: 28px; }
+#saver .sv-role { font-size: 24px; color: #aaa; margin-top: 4px; }
+
+/* nothing on the screensaver stays still (LCD/OLED retention): the backdrop drifts and zooms slowly, the
+   centre panel wanders a few dozen pixels */
+@keyframes sv-drift {
+  0%   { transform: scale(1.05) translate3d(-1.5%, -1%, 0); }
+  50%  { transform: scale(1.09) translate3d(1.5%, 1%, 0); }
+  100% { transform: scale(1.05) translate3d(1%, -1.5%, 0); }
+}
+@keyframes sv-wander {
+  0%   { transform: translate(-50%, -50%) translate(-40px, -25px); }
+  50%  { transform: translate(-50%, -50%) translate(35px, 20px); }
+  100% { transform: translate(-50%, -50%) translate(-20px, 30px); }
+}
+/* Only the backdrop on screen (and the one fading out, class out) moves: two full-screen layers drifting at once
+   were too much for the 2019 LG. Less zoom also means smaller GPU textures. */
+#saver .sv-img { will-change: transform, opacity; }
+#saver .sv-img.on, #saver .sv-img.out { animation: sv-drift 60s ease-in-out infinite alternate; }
+#saver .sv-img + .sv-img.on, #saver .sv-img + .sv-img.out { animation-duration: 47s; animation-direction: alternate-reverse; }
+#saver .sv-panel { animation: sv-wander 41s ease-in-out infinite alternate; will-change: transform; }
+
+/* fireworks over the screensaver: drawn at half resolution and scaled up, hidden between shows */
+#saver .sv-fx { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; z-index: 2; pointer-events: none;
+  background-color: rgba(0,0,0,0); transition: background-color 1.5s; }
+#saver .sv-fx.night { background-color: rgba(0,0,0,.62); }
+#saver .sv-fx.hidden { display: none; }
+
+/* playback error screen */
+.perror { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: rgba(8,8,10,.96); padding: 200px 140px 0; z-index: 50; }
+.pe-kicker { font-size: 28px; color: #ff6b5e; margin-bottom: 14px; }
+.pe-title { font-size: 56px; font-weight: 600; margin-bottom: 18px; }
+.pe-cause { font-size: 34px; margin-bottom: 40px; width: 1500px; line-height: 1.35; }
+.pe-line { font-size: 24px; color: var(--dim); margin-bottom: 12px; width: 1600px; line-height: 1.4; }
+.pe-hint { font-size: 24px; color: var(--dim); margin-top: 40px; }
+.pair-qr { background-color: #fff; border-color: #fff; }

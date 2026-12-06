@@ -1,6 +1,6 @@
-# Plex Sleek (phone)
+# Plex Sleek
 
-Browse your Plex library on the phone, watch it right there or cast it to a Chromecast. Open the page in Chrome on Android and sign
-in with your Plex account.
+Browse your Plex library and watch it or cast it. The phone app is at the root; the TV page (for VIDAA and other
+smart TVs that open a hosted URL) is under tv/. Open it and sign in with your Plex account.
 
-Built from a private repository; only the static page lives here.
+Built from a private repository; only the static pages live here.
