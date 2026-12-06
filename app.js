@@ -681,8 +681,14 @@
     return md;
   }
 
+  // the Android app (a WebView: platforms/android) has no Cast: it opens this same page in Chrome for that
+  var APP = window.PlexSleekApp || null;
+  function castInChrome() {
+    if (APP) { APP.openInBrowser(location.href); toast('Abro Chrome: el Chromecast se elige desde ahí.'); return; }
+    toast('Cast no está disponible en este navegador: abrí la página en Chrome.');
+  }
   function castItem(it, offset) {
-    if (!CAST.ctx) { toast('Cast no está disponible en este navegador: abrí la página en Chrome.'); return; }
+    if (!CAST.ctx) { castInChrome(); return; }
     var s = CAST.ctx.getCurrentSession();
     (s ? Promise.resolve(s) : CAST.ctx.requestSession().then(function () { return CAST.ctx.getCurrentSession(); })).then(function (session) {
       if (!session) throw new Error('sin Chromecast');
@@ -1796,11 +1802,11 @@
     });
     var cs = CAST.ctx && CAST.ctx.getCurrentSession(), dev = cs && cs.getCastDevice && cs.getCastDevice();
     option(dev ? 'Chromecast: ' + dev.friendlyName : 'Chromecast',
-      dev ? (it ? 'Conectado' : NOW ? 'Reproduciendo · tocá para controlarlo' : 'Conectado · tocá para desconectar') : CAST.ctx ? 'Elegís el dispositivo en la lista de Chrome' : 'Solo desde Chrome en Android',
-      !!CAST.ctx, function () {
+      dev ? (it ? 'Conectado' : NOW ? 'Reproduciendo · tocá para controlarlo' : 'Conectado · tocá para desconectar') : CAST.ctx ? 'Elegís el dispositivo en la lista de Chrome' : APP ? 'Se abre en Chrome' : 'Solo desde Chrome en Android',
+      !!CAST.ctx || !!APP, function () {
         close();
         if (it) return castItem(it, offset());
-        if (!CAST.ctx) return toast('Para el Chromecast hace falta Chrome en Android.');
+        if (!CAST.ctx) return castInChrome();
         if (dev) { if (NOW) openCtl('cast'); else CAST.ctx.endCurrentSession(true); return; }
         CAST.ctx.requestSession().catch(function () {});
       });
@@ -1825,7 +1831,7 @@
 
   // ---------- installable app ----------
   var INSTALL = null;
-  function INSTALLED() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+  function INSTALLED() { return !!window.PlexSleekApp || (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); INSTALL = e; });
   window.addEventListener('appinstalled', function () { INSTALL = null; remoteLog('diagnostico', 'instalada como app'); });
   if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(function () {});
