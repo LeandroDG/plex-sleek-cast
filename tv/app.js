@@ -123,7 +123,12 @@
   }
   // Plex logic shared with the phone app (plexcore.js)
   var PC = PlexCore.make({ api: function (path, params) { return api(path, params); }, t: t, hasText: hasText,
-    caps: function () { return CAPS; }, owned: function () { return !!(loadAuth() || {}).owned; } });
+    caps: function () { return CAPS; }, owned: function () { return !!(loadAuth() || {}).owned; },
+    send: function (method, path, params) {
+      return fetch(url(path, params), { method: method, headers: { Accept: 'application/json' } }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+      });
+    } });
   function thumb(path, w, h, srv) {
     if (!path) return '';
     // remote URLs (Discover posters, cast photos) are resized by the local server too
@@ -1626,6 +1631,33 @@
     push(screen);
   }
 
+  // Online subtitles (Plex's OpenSubtitles search): results in the default subtitle language, or the UI's, best first,
+  // and a way to search another language. onDone({ item, stream }) once the picked one is on the server, selected.
+  function subSearchLang() {
+    return PREFS.subLang === 'eng' ? 'en' : PREFS.subLang === 'spa' ? 'es' : UI_LANG;
+  }
+  function subSearch(it, lang, onDone) {
+    lang = lang || subSearchLang();
+    var name = t('subsearch.lang.' + lang);
+    toast(t('menu.loading'));
+    PC.subSearch(it, lang).then(function (res) {
+      var opts = res.map(PC.subResult).concat([{ label: t('subsearch.other') }]);
+      pickList(res.length ? t('subsearch.title', { lang: name }) : t('subsearch.none', { lang: name }), opts, -1, function (i) {
+        if (i === res.length) {
+          var langs = PC.SUB_LANGS;
+          pickList(t('subsearch.pickLang'), langs.map(function (l) { return { label: t('subsearch.lang.' + l) }; }), langs.indexOf(lang),
+            function (j) { subSearch(it, langs[j], onDone); });
+          return;
+        }
+        toast(t('subsearch.fetching'));
+        PC.subFetch(it, res[i]).then(function (r) {
+          toast(t('player.subsToast', { name: PC.streamLabel(r.stream) }));
+          onDone(r);
+        }).catch(function (e) { toast(t('toast.error', { msg: e.message })); });
+      });
+    }).catch(function (e) { toast(t('subsearch.failed', { msg: e.message })); });
+  }
+
   // ---------- "A continuación" queue: plays after what is playing, before the next episode ----------
   // one queue per server and profile (ratingKeys only mean something on their own server)
   var QUEUE = [];
@@ -1984,9 +2016,14 @@
           };
           var choose = function (kind) {
             var list = kind === 'audio' ? auds : [null].concat(subs), sel = kind === 'audio' ? selA : selS;
-            pickList(kind === 'audio' ? t('menu.audio') : t('menu.subs'), list.map(function (s) {
+            var opts = list.map(function (s) {
               return { label: menu.trackLabel(s, kind === 'audio' ? 'audio' : 'sub'), sub: s && kind !== 'audio' ? subOrigin(s, subs) : '' };
-            }), list.indexOf(sel), function (i) {
+            });
+            if (kind !== 'audio') opts.push({ label: t('subsearch.open') }); // last: when none of the file's fits
+            pickList(kind === 'audio' ? t('menu.audio') : t('menu.subs'), opts, list.indexOf(sel), function (i) {
+              if (i === list.length) {
+                return subSearch(it, null, function () { PICKED[it.ratingKey] = 1; screen.dirty = false; screen.reload(); });
+              }
               var s = list[i], q = { allParts: 1 };
               if (s === sel) return;
               q[kind === 'audio' ? 'audioStreamID' : 'subtitleStreamID'] = s ? s.id : 0;
@@ -2593,6 +2630,16 @@
     },
 
     // --- changing tracks: saved on the server (like the official apps), then applied ---
+    // an online subtitle picked in the menu: the server downloads it, then it is shown like any other track
+    fetchSub: function (res) {
+      var self = this, key = this.item.ratingKey;
+      toast(t('subsearch.fetching'));
+      PC.subFetch(this.item, res).then(function (r) {
+        if (!self.active || self.item.ratingKey !== key) return;
+        menu.applying = { kind: 'sub', stream: r.stream };
+        self.setStream('sub', r.stream);
+      }).catch(function (e) { toast(t('toast.error', { msg: e.message })); });
+    },
     setStream: function (kind, stream) {
       var self = this, params = { allParts: 1 };
       var current = kind === 'audio' ? this.selected(2) : this.sub;
@@ -3076,6 +3123,7 @@
       this.status = p.status();
       this.rows = [
         { label: t('menu.subs'), value: this.trackLabel(pendS ? pendS.stream : p.sub, 'sub') + (pendS ? ' …' : ''), change: function (d) { menu.cycle('sub', d); } },
+        { label: t('subsearch.open'), value: t('menu.castOpen'), open: function () { menu.openList('subsearch'); } },
         { label: t('menu.audio'), value: this.trackLabel(pendA ? pendA.stream : p.selected(2), 'audio') + (pendA ? ' …' : ''), change: function (d) { menu.cycle('audio', d); } },
         { label: t('menu.playback'), value: p.forceMode === 'convert' ? t('menu.mode.convertTo', { q: p.q().label }) : modes[p.forceMode || 'auto'],
           open: function () { menu.openList('conv'); },
@@ -3130,6 +3178,7 @@
     },
     openList: function (kind) {
       if (kind === 'eps' || kind === 'cast' || kind === 'info') return this.openAsync(kind);
+      if (kind === 'subsearch') return this.openSubSearch();
       if (kind === 'chap') {
         this.list = { kind: 'chap', items: player.item.Chapter.slice() };
         this.li = player.chapterAt();
@@ -3167,10 +3216,30 @@
         self.render();
       }).catch(function (e) { toast(t('toast.error', { msg: e.message })); });
     },
+    // online subtitles for what is playing: results (best first) and, last, "search another language"
+    openSubSearch: function (lang) {
+      var self = this, key = player.item.ratingKey;
+      lang = lang || subSearchLang();
+      this.list = { kind: 'subsearch', lang: lang, items: [], loading: true };
+      this.li = 0;
+      this.render();
+      PC.subSearch(player.item, lang).then(function (res) {
+        if (!self.open || !self.list || self.list.kind !== 'subsearch' || player.item.ratingKey !== key) return;
+        self.list = { kind: 'subsearch', lang: lang, items: res.concat([{ other: true }]) };
+        self.li = 0;
+        self.render();
+      }).catch(function (e) { self.list = null; self.render(); toast(t('subsearch.failed', { msg: e.message })); });
+    },
     // file and stream details, then how many times it was played and when (the server's play history)
     infoLines: function () { var p = player; return PC.infoLines(p.item, p.part, p.selected(2)); },
     listLabel: function (kind, s) {
       if (kind === 'info') return s;
+      if (kind === 'sublang') return (s === this.list.from ? '✓ ' : '') + t('subsearch.lang.' + s);
+      if (kind === 'subsearch') {
+        if (s.other) return t('subsearch.other');
+        var r = PC.subResult(s);
+        return r.label + (r.sub ? '  ·  ' + r.sub : '');
+      }
       if (kind === 'eps') return (s.viewCount ? '✓ ' : '') + s.index + '. ' + s.title;
       if (kind === 'chap') {
         // files often name them 'Chapter 01' / 'Capitolo 01': numbered in the UI language instead
@@ -3185,7 +3254,10 @@
       clearNode(n);
       if (this.list) {
         var l = this.list;
-        n.appendChild(el('div', 'pm-title', l.kind === 'eps' ? t('menu.episodes') : l.kind === 'conv' ? t('menu.playback') : l.kind === 'chap' ? t('menu.chapters') : l.kind === 'info' ? t('menu.info') : t('menu.cast')));
+        n.appendChild(el('div', 'pm-title', l.kind === 'eps' ? t('menu.episodes') : l.kind === 'conv' ? t('menu.playback') : l.kind === 'chap' ? t('menu.chapters') : l.kind === 'info' ? t('menu.info')
+          : l.kind === 'sublang' ? t('subsearch.pickLang')
+          : l.kind === 'subsearch' ? t(l.loading || l.items.length > 1 ? 'subsearch.title' : 'subsearch.none', { lang: t('subsearch.lang.' + l.lang) })
+          : t('menu.cast')));
         if (l.loading) { n.appendChild(el('div', 'pm-row', t('menu.loading'))); return; }
         var from = Math.max(0, Math.min(this.li - 6, l.items.length - 13));
         for (var j = from; j < Math.min(l.items.length, from + 13); j++) {
@@ -3226,7 +3298,15 @@
         else if (k === KEY.ENTER) {
           if (l.loading) return;
           var pick = l.items[this.li];
+          if (l.kind === 'subsearch' && pick && pick.other) {
+            this.list = { kind: 'sublang', from: l.lang, items: PC.SUB_LANGS.slice() };
+            this.li = Math.max(0, PC.SUB_LANGS.indexOf(l.lang));
+            this.render();
+            return;
+          }
+          if (l.kind === 'sublang' && pick) { this.openSubSearch(pick); return; }
           this.hide();
+          if (l.kind === 'subsearch' && pick) { player.fetchSub(pick); return; }
           if (l.kind === 'chap' && pick) { player.seekTo(pick.startTimeOffset || 0); return; }
           if (l.kind === 'conv' && pick) {
             if (!this.isCurMode(pick)) {

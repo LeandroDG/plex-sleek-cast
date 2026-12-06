@@ -4,7 +4,8 @@
  * ES5 so the oldest TV browser (Chromium 53 on webOS) runs it.
  *
  *   var PC = PlexCore.make({ api: fn(path, params) -> Promise<MediaContainer>, t: fn(key, vars), hasText: fn(key),
- *                           caps: fn() -> { hdr, dv }, owned: fn() -> bool });
+ *                           caps: fn() -> { hdr, dv }, owned: fn() -> bool,
+ *                           send: fn(method, path, params) -> Promise (rejects when the server says no) });
  *
  * Texts come from the lang-*.js files both apps load (window.I18N), through the t() each app passes in.
  */
@@ -196,7 +197,50 @@
       });
     }
 
-    return { home: home, fmtTime: fmtTime, fmtDate: fmtDate, partOf: partOf, streams: streams, selected: selected, isImageSub: isImageSub,
+    // Online subtitles: the server searches OpenSubtitles (its own agent, no account of ours) and downloads the one
+    // picked next to the video as an external track, already selected. lang is ISO 639-1 ('es', 'en').
+    var SUB_LANGS = ['es', 'en', 'pt', 'fr', 'it'];
+    function subSearch(it, lang) {
+      return api('/library/metadata/' + it.ratingKey + '/subtitles', { language: lang, hearingImpaired: 0, forced: 0 }).then(function (mc) {
+        // best score first (the server sends it as text), and the ones named after another title last
+        return (mc.Stream || []).map(function (s) { s.otherTitle = !matchesTitle(s, it); return s; }).sort(function (a, b) {
+          return (a.otherTitle ? 1 : 0) - (b.otherTitle ? 1 : 0) || (+b.score || 0) - (+a.score || 0);
+        });
+      });
+    }
+    // OpenSubtitles sometimes answers with another show's file: its name doesn't carry this show's or movie's
+    function squash(x) { return String(x || '').toLowerCase().replace(/\(\d{4}\)/g, '').replace(/[^a-z0-9]/g, ''); }
+    function matchesTitle(s, it) {
+      var want = squash(it.grandparentTitle || it.title), got = squash(s.title);
+      return !want || !got || got.indexOf(want) >= 0 || got.indexOf(want.replace(/^the/, '')) >= 0;
+    }
+    // what a result shows: its file name (says which release it fits) and where it comes from
+    function subResult(s) {
+      var name = String(s.title || s.displayTitle || s.extendedDisplayTitle || '').replace(/\.(srt|ass|ssa|vtt|sub)$/i, '');
+      return { label: name || streamLabel(s), sub: [s.otherTitle ? t('subsearch.otherTitle') : '', s.providerTitle, s.hearingImpaired ? 'SDH' : '',
+        s.forced ? t('subsearch.forced') : ''].filter(Boolean).join(' · ') };
+    }
+    // download one; resolves with the refreshed item and its new track once the server has added it (a second or two)
+    function subFetch(it, s) {
+      var key = it.ratingKey, had = {};
+      streams(partOf(it), 3).forEach(function (x) { had[x.id] = 1; });
+      return d.send('PUT', '/library/metadata/' + key + '/subtitles', { key: s.key }).then(function () {
+        return new Promise(function (ok, fail) {
+          var tries = 0;
+          (function poll() {
+            api('/library/metadata/' + key, { includeMarkers: 1, includeChapters: 1 }).then(function (mc) {
+              var fresh = (mc.Metadata || [])[0] || {};
+              var added = streams(partOf(fresh), 3).filter(function (x) { return !had[x.id]; })[0];
+              if (added) return ok({ item: fresh, stream: added });
+              if (++tries >= 20) return fail(new Error(t('subsearch.slow')));
+              setTimeout(poll, 750);
+            }).catch(fail);
+          })();
+        });
+      });
+    }
+
+    return { home: home, fmtTime: fmtTime, SUB_LANGS: SUB_LANGS, subSearch: subSearch, subResult: subResult, subFetch: subFetch, fmtDate: fmtDate, partOf: partOf, streams: streams, selected: selected, isImageSub: isImageSub,
       hdrInfo: hdrInfo, langName: langName, streamLabel: streamLabel, audioCodecName: audioCodecName, channelsLabel: channelsLabel,
       resolutionLabel: resolutionLabel, resumeAt: resumeAt, nextToWatch: nextToWatch, playable: playable, neighbors: neighbors,
       QUALITIES: QUALITIES, fxSupported: fxSupported, fxParams: fxParams, infoLines: infoLines, decisionLines: decisionLines
