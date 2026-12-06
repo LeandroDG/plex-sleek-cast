@@ -137,10 +137,22 @@
       'X-Plex-Platform': 'Chrome', 'X-Plex-Device': 'Android', 'X-Plex-Version': VERSION }, params || {});
     return SRV.base + path + (path.indexOf('?') >= 0 ? '&' : '?') + qs(p);
   }
-  function api(path, params) {
-    return fetch(url(path, params), { headers: { Accept: 'application/json' } }).then(function (r) {
+  // The saved address stops answering when the phone changes network (the home one, out of the house; the public
+  // one, on a network that blocks it): when a request can't reach the server at all, the addresses are looked up
+  // again once and the request is retried on the one that answers now.
+  var REFIND = null;
+  function api(path, params, retried) {
+    var base = SRV && SRV.base;
+    return withTimeout(fetch(url(path, params), { headers: { Accept: 'application/json' } }), 20000).then(function (r) {
       if (!r.ok) throw new Error('servidor ' + r.status);
       return r.json();
+    }, function (e) {
+      if (retried || !USER_TOKEN) throw e;
+      if (!REFIND) REFIND = findServer().then(function (srv) {
+        if (srv.base !== base) remoteLog('diagnostico', 'el servidor contestó en otra dirección (cambio de red)');
+        return srv;
+      }).finally(function () { setTimeout(function () { REFIND = null; }, 30000); });
+      return REFIND.then(function () { return api(path, params, true); });
     }).then(function (j) { return j.MediaContainer || {}; });
   }
   function fire(path, params) { fetch(url(path, params), { headers: { Accept: 'application/json' } }).catch(function () {}); }
