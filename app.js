@@ -545,7 +545,8 @@
       var url = RELAY.replace(/^ws/, 'http') + '/lobby-info' + (LOB.key ? '?k=' + LOB.key : '');
       fetch(url, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
         at.textContent = 'Relay: IP ' + (j.ip || '?') + (j.peers !== undefined ? ' · ' + j.peers + ' conexiones en este lobby (este celular cuenta como una)' : '');
-      }).catch(function (e) { at.textContent = 'Relay: no responde (' + e.message + ')'; });
+      }).catch(function (e) { at.textContent = 'Relay: no responde (' + e.message + ')'; })
+        .then(function () { remoteLog('diagnostico', body.innerText.replace(/\s*\n\s*/g, ' ; ').slice(0, 380)); });
       line('Eventos:');
       if (!LOB.log.length) line('  ninguno todavía');
       LOB.log.slice().reverse().forEach(function (x) { line('  ' + x.t + ' ' + x.m + (x.n > 1 ? ' (x' + x.n + ')' : '')); });
@@ -1400,6 +1401,17 @@
     var d = new Date(), hh = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2);
     if (LOB.log.length && LOB.log[LOB.log.length - 1].m === m) { LOB.log[LOB.log.length - 1].n++; LOB.log[LOB.log.length - 1].t = hh; return; }
     LOB.log.push({ t: hh, m: m, n: 1 }); if (LOB.log.length > 30) LOB.log.shift();
+    remoteLog('lobby', m);
+  }
+  // events kept by the relay (D1, 30 days) to look at linking problems later; each different message once per page load
+  var LOGGED = {};
+  function remoteLog(ev, d) {
+    if (RELAY.indexOf('RELAY_SUBDOMAIN') >= 0) return;
+    var key = ev + '|' + d; if (LOGGED[key]) return; LOGGED[key] = 1;
+    try {
+      fetch(RELAY.replace(/^ws/, 'http') + '/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+        body: JSON.stringify({ src: 'web', ev: ev, d: String(d).slice(0, 400) + ' · srv ' + (SRV ? String(SRV.id || '').slice(0, 8) : '-') + ' · teles ' + TVS.length, k: LOB.key || undefined }) }).catch(function () {});
+    } catch (e) {}
   }
   // "Ahora no" on a notice: that TV isn't offered again for a week
   function lobbyIgnoreList() {
@@ -1466,7 +1478,8 @@
         var tv = addTv(p.room, p.key, String(p.name || c.tv.name || 'Tele').slice(0, 40));
         tv.model = String(c.tv.model || '').slice(0, 60); tv.tag = c.tv.tag; saveTvs();
         var b = noticeFor(c.tv.tag); if (b) b.remove();
-      }).catch(function (e) { toast('No se pudo vincular: ' + e.message); });
+        lobLog('vinculada "' + tv.name + '"');
+      }).catch(function (e) { lobLog('falló el vínculo: ' + e.message); toast('No se pudo vincular: ' + e.message); });
     }
   }
   // a notice at the bottom: what the TV is, what it is offering, one button; the X hides it for a week.
@@ -1483,7 +1496,7 @@
     x.setAttribute('aria-label', 'Ahora no');
     box.appendChild(x); box.appendChild(txt); box.appendChild(go);
     document.body.appendChild(box);
-    x.onclick = function () { lobbyIgnore(key); box.remove(); };
+    x.onclick = function () { lobbyIgnore(key); lobLog('aviso descartado con la X: ' + key.slice(0, 12)); box.remove(); };
     function busy(on) { go.disabled = on; go.textContent = on ? 'Un momento…' : label; }
     go.onclick = function () { busy(true); act(busy, box._tv); };
   }
@@ -1493,8 +1506,10 @@
         LOB.claim = { kp: kp, tv: tv, timer: setTimeout(function () {
           if (!LOB.claim || LOB.claim.tv !== tv) return;
           LOB.claim = null; if (busy) busy(false);
+          lobLog('la tele no respondió al pedido de vínculo');
           toast('La tele no respondió: fijate que Plex Sleek siga abierto.');
         }, 10000) };
+        lobLog('pidiendo vínculo a "' + String(tv.name || '?').slice(0, 30) + '"');
         lobbySend({ t: 'claim', to: tv.id, from: LOB.me, pub: pub });
       });
     }).catch(function (e) { if (busy) busy(false); toast('No se pudo vincular: ' + e.message); });
