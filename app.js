@@ -1325,8 +1325,9 @@
     var ws;
     try { ws = new WebSocket(RELAY + '/ws?room=' + t.room + '&role=phone'); } catch (e) { return; }
     t.ws = ws;
-    ws.onopen = function () { t.retry = 0; tvSend(t, { c: 'hello' }); };
-    ws.onclose = function () {
+    ws.onopen = function () { t.retry = 0; remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': sala abierta'); tvSend(t, { c: 'hello' }); };
+    ws.onclose = function (e) {
+      remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': sala cerrada (' + (e && e.code) + ')');
       if (t.ws !== ws) return;
       t.ws = null; t.online = false; tvChanged(t);
       t.timer = setTimeout(function () { tvConnect(t); }, Math.min(30000, 1000 * Math.pow(2, t.retry = (t.retry || 0) + 1)));
@@ -1334,19 +1335,20 @@
     ws.onmessage = function (ev) {
       var env;
       try { env = JSON.parse(ev.data); } catch (e) { return; }
-      if (env.p) { t.online = env.p.tv > 0; tvChanged(t); return; }
+      if (env.p) { t.online = env.p.tv > 0; remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': tele ' + (t.online ? 'presente' : 'ausente')); tvChanged(t); return; }
       if (!env.iv || !env.d) return;
       tvKey(t).then(function (k) {
         return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(env.iv) }, k, unb64u(env.d));
       }).then(function (plain) {
         var st = JSON.parse(new TextDecoder().decode(plain));
         if (st && st.tv !== undefined) {
+          if (!t.stAt) remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': primer estado de la tele');
           t.st = st; t.stAt = Date.now();
           if (st.now) t.skew = st.now - Date.now();
           if (st.model && t.model !== st.model) { t.model = String(st.model).slice(0, 60); saveTvs(); }
           tvChanged(t);
         }
-      }).catch(function () {}); // an old code or a damaged frame
+      }).catch(function () { remoteLog('room', t.name + ' ' + t.room.slice(0, 6) + ': no se pudo descifrar un mensaje (clave vieja?)'); }); // an old code or a damaged frame
     };
   }
   function tvSend(t, obj) {
@@ -1624,6 +1626,7 @@
     TVS.forEach(function (t) {
       option(t.name, (t.model ? t.model + '\n' : '') + (t.online ? (tvPlaying(t) ? 'Plex Sleek abierto · reproduciendo ' + (t.st.title || '') : 'Plex Sleek abierto') : 'App cerrada: abrila en la tele'),
         t.online, function () {
+          remoteLog('enviar', t.name + ' ' + t.room.slice(0, 6) + ' · online ' + !!t.online + ' · ws ' + (t.ws ? t.ws.readyState : 'no') + ' · estado ' + (t.stAt ? Math.round((Date.now() - t.stAt) / 1000) + 's' : 'nunca') + ' · item ' + (it ? it.ratingKey : 'no') + ' · ' + Date.now());
           if (!t.online) { toast('Abrí Plex Sleek en la tele ' + t.name + ' y probá de nuevo.'); return; }
           if (!it) {
             if (tvPlaying(t)) { TVC = t; close(); openCtl('tv'); }
