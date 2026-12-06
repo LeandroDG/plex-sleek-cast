@@ -1408,7 +1408,9 @@
     info.setAttribute('aria-label', 'Cómo se reproduce');
     prev.disabled = next.disabled = true;
     bar.appendChild(el('div', 'h-title', it.type === 'episode' ? it.grandparentTitle + ' · T' + it.parentIndex + 'E' + it.index + ' · ' + it.title : it.title));
-    [prev, next, info, x].forEach(function (b) { bar.appendChild(b); });
+    var opts = el('button', 'icon h-cc', 'CC'); opts.setAttribute('aria-label', 'Subtítulos, audio y calidad');
+    [prev, next, opts, info, x].forEach(function (b) { bar.appendChild(b); });
+    opts.onclick = function () { hereOptions(h); };
     var v = document.createElement('video');
     v.controls = true; v.autoplay = true; v.setAttribute('playsinline', '');
     box.appendChild(bar); box.appendChild(v);
@@ -1438,6 +1440,48 @@
     });
     if (wasOpen) history.replaceState({ here: 1 }, ''); else history.pushState({ here: 1 }, '');
     hereNext();
+  }
+  // Subtitles, audio track and quality while it plays here. A subtitle that can go as text changes on the spot; any
+  // other change starts the stream again from the same point (the server makes it with the new choice).
+  function hereOptions(h) {
+    var it = h.it, part = PC.partOf(it), pop = popup('sheet', 'Subtítulos, audio y calidad'), box = pop.box;
+    function group(title, items, onPick) {
+      box.appendChild(el('div', 'meta', title));
+      var list = el('div', 'send-list');
+      items.forEach(function (o) {
+        var b = el('button', 'send-opt' + (o.on ? ' on' : ''));
+        b.appendChild(el('div', 'so-n', (o.on ? '✓ ' : '') + o.label));
+        if (o.sub) b.appendChild(el('div', 'so-s', o.sub));
+        b.onclick = function () { pop.close(); if (!o.on) onPick(o); };
+        list.appendChild(b);
+      });
+      box.appendChild(list);
+    }
+    function restart() { if (HERE === h) playHere(it, Math.floor(herePos())); }
+    var subs = subsSorted(subStreams(it)), chosen = subChosen(it);
+    group('Subtítulos', [{ id: 0, label: 'Sin subtítulos', on: !chosen }].concat(subs.map(function (x) {
+      var asText = !!x.key && /^(srt|vtt|webvtt)$/i.test(x.codec || '');
+      return { id: x.id, label: subLabel(x, subs), on: x === chosen, sub: asText ? '' : 'Interno: se muestra su externo del mismo idioma si hay, si no va grabado en el video' };
+    })), function (o) {
+      setStream(it, 3, o.id).then(function () {
+        if (HERE !== h) return;
+        var mode = h.att && h.att.mode, textMode = mode === 'copy' || mode === 'copyjs' || mode === 'direct';
+        // shown as text now and the new choice can be text too: only the track changes
+        if (textMode && subAsText(it)) {
+          if (h.subTrack) { h.subTrack.remove(); h.subTrack = null; }
+          hereSubs(h);
+          return;
+        }
+        restart();
+      }, function (e) { toast('No se pudo cambiar: ' + e.message); });
+    });
+    var audios = PC.streams(part, 2), selA = PC.selected(part, 2) || audios[0];
+    if (audios.length > 1) group('Audio', audios.map(function (x) { return { id: x.id, label: PC.streamLabel(x), on: x === selA }; }), function (o) {
+      setStream(it, 2, o.id).then(restart, function (e) { toast('No se pudo cambiar: ' + e.message); });
+    });
+    group('Calidad máxima', PC.QUALITIES.map(function (q, i) { return { i: i, label: q.label, on: i === (PREFS.maxQ || 0) }; }), function (o) {
+      PREFS.maxQ = o.i; savePrefs(); restart();
+    });
   }
   function epTag(x) { return x.type === 'episode' ? 'T' + x.parentIndex + 'E' + x.index + ' · ' : ''; }
   function herePause(h) {
